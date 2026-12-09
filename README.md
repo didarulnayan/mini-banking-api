@@ -415,6 +415,10 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - **Least privilege database user**: the app connects as `minibank_app`, not as a superuser.
 - **Schema** changes only through Flyway; Hibernate runs in `validate` mode.
 
+## Learning notes
+
+Design explanations, exercises and interview questions for each part: [docs/learning](docs/learning/README.md).
+
 ## Roadmap
 
 - [x] **Part 1**: Setup, Flyway, users, registration, login, JWT, roles, Swagger
