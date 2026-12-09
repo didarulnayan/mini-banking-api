@@ -12,7 +12,7 @@
                            Exactly one may move money; the other 19 must be replays of it.
     Finally it checks that no money was created or destroyed.
 
-    Works in Windows PowerShell 5.1 (uses .NET HttpClient for real parallelism).
+    Works in Windows PowerShell 5.1 and PowerShell 7 (uses .NET HttpClient for real parallelism).
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\concurrency-check.ps1

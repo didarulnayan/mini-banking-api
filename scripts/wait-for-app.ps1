@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Waits until the API answers on /v3/api-docs (or the timeout passes).
+    Waits until /actuator/health reports UP (or the timeout passes).
 .EXAMPLE
     .\scripts\wait-for-app.ps1 -TimeoutSeconds 90
 #>
@@ -12,7 +12,7 @@ param(
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 while ((Get-Date) -lt $deadline) {
     try {
-        Invoke-WebRequest -UseBasicParsing "$BaseUrl/v3/api-docs" -TimeoutSec 3 | Out-Null
+        Invoke-WebRequest -UseBasicParsing "$BaseUrl/actuator/health" -TimeoutSec 3 | Out-Null
         Write-Host "API is up at $BaseUrl"
         exit 0
     } catch {
