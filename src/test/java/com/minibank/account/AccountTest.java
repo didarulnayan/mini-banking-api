@@ -64,6 +64,49 @@ class AccountTest {
     }
 
     @Test
+    void creditAndDebitChangeTheBalanceExactly() {
+        Account account = newAccount();
+
+        account.credit(new BigDecimal("100.10"));
+        account.debit(new BigDecimal("0.20"));
+
+        assertThat(account.getBalance()).isEqualTo(new BigDecimal("99.90"));
+    }
+
+    @Test
+    void debitRefusesToGoBelowZero() {
+        Account account = newAccount();
+        account.credit(new BigDecimal("10.00"));
+
+        assertThatThrownBy(() -> account.debit(new BigDecimal("10.01")))
+                .isInstanceOf(InsufficientFundsException.class);
+        assertThat(account.getBalance()).isEqualByComparingTo("10.00");
+
+        account.debit(new BigDecimal("10.00"));   // exactly the balance is allowed
+        assertThat(account.getBalance()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void noMoneyMovesOnAFrozenOrClosedAccount() {
+        Account frozen = newAccount();
+        ReflectionTestUtils.setField(frozen, "status", AccountStatus.FROZEN);
+        Account closed = newAccount();
+        closed.close(NOW);
+
+        assertThatThrownBy(() -> frozen.credit(BigDecimal.ONE)).extracting("code").isEqualTo("ACCOUNT_FROZEN");
+        assertThatThrownBy(() -> closed.credit(BigDecimal.ONE)).extracting("code").isEqualTo("ACCOUNT_CLOSED");
+    }
+
+    @Test
+    void rejectsZeroNegativeAndThreeDecimalAmounts() {
+        Account account = newAccount();
+
+        assertThatThrownBy(() -> account.credit(BigDecimal.ZERO)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.credit(new BigDecimal("-1"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.credit(new BigDecimal("0.001"))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void refusesToCloseAFrozenAccount() {
         Account account = newAccount();
         ReflectionTestUtils.setField(account, "status", AccountStatus.FROZEN); // Part 4 adds freeze()

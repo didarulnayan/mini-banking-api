@@ -1,8 +1,8 @@
 # Mini Banking REST API
 
-A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, and (in later parts) savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger and audit logs.
+A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests and daily transfer limits.
 
-> **Status:** Parts 1 and 2 of 5 done (identity, security, accounts). See the [roadmap](#roadmap).
+> **Status:** Parts 1–3 of 5 done (identity, security, accounts, money movement). See the [roadmap](#roadmap).
 
 ## Features (so far)
 
@@ -14,6 +14,11 @@ A banking backend built with **Java 25** and **Spring Boot 4**: JWT authenticati
 - **Ownership verification** built into every account query; another customer's account is indistinguishable from a non-existent one
 - Bank policy in configuration: currency, daily transfer limit per account type, max open accounts per customer (enforced safely under concurrency)
 - Close an account only when its balance is zero and it isn't frozen
+- **Deposit, withdraw and transfer**, each one atomic database transaction (all or nothing)
+- **Pessimistic locking** (`SELECT … FOR UPDATE`) in ascending id order: no lost updates, no overdrafts under concurrency, no deadlocks
+- **Double-entry ledger**: every transaction writes balanced DEBIT/CREDIT entries, enforced by a database trigger at commit; posted records are append-only
+- **Idempotency keys** on every money movement: a retried request never moves money twice
+- **Daily transfer limit** per account, reset at local midnight in the bank's time zone (`Asia/Dhaka`)
 - Money stored as `NUMERIC(19,2)` / `BigDecimal`, guarded by database CHECK constraints
 - Database schema versioned with **Flyway**
 - Consistent JSON errors (RFC 7807 `ProblemDetail`) with a stable `code` on every response
@@ -68,6 +73,30 @@ sequenceDiagram
     end
 ```
 
+A transfer, step by step (one database transaction; any exception rolls all of it back):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant TS as TransactionService
+    participant DB as PostgreSQL
+    C->>TS: POST /api/v1/transfers<br/>Idempotency-Key: k1
+    TS->>DB: BEGIN
+    TS->>DB: pg_advisory_xact_lock(user + k1)
+    TS->>DB: SELECT transaction WHERE key = k1
+    alt key already used
+        TS-->>C: original result (Idempotent-Replayed: true)
+    else new request
+        TS->>DB: SELECT … FOR UPDATE (lower account id first)
+        TS->>DB: SELECT … FOR UPDATE (higher account id)
+        TS->>TS: check status, currency, daily limit, balance
+        TS->>DB: UPDATE both balances
+        TS->>DB: INSERT transaction + DEBIT and CREDIT ledger entries
+        TS->>DB: COMMIT (trigger checks debits = credits)
+        TS-->>C: 201 Created + Location
+    end
+```
+
 ## Data model
 
 ```mermaid
@@ -97,7 +126,43 @@ erDiagram
         timestamptz updated_at
         timestamptz closed_at "set only when CLOSED"
     }
+    accounts ||--o{ transactions : "source / destination"
+    users ||--o{ transactions : initiates
+    transactions ||--|{ ledger_entries : "2+ balanced entries"
+    accounts ||--o{ ledger_entries : "customer side"
+    transactions {
+        bigint id PK
+        uuid reference UK "public id"
+        varchar type "DEPOSIT | WITHDRAWAL | TRANSFER"
+        numeric amount "> 0"
+        varchar currency
+        bigint source_account_id FK "null for deposits"
+        bigint destination_account_id FK "null for withdrawals"
+        varchar description
+        bigint initiated_by FK
+        varchar idempotency_key "unique per user"
+        varchar request_hash "SHA-256 of the request"
+        timestamptz created_at
+    }
+    ledger_entries {
+        bigint id PK
+        bigint transaction_id FK
+        varchar ledger_account "CUSTOMER | BANK_CASH"
+        bigint account_id FK "set for CUSTOMER"
+        varchar direction "DEBIT | CREDIT"
+        numeric amount "> 0"
+        numeric balance_after "account balance after posting"
+        timestamptz created_at
+    }
 ```
+
+How each operation is booked (for a customer account, CREDIT = money in):
+
+| Operation | DEBIT | CREDIT |
+|---|---|---|
+| Deposit | bank cash | customer account |
+| Withdrawal | customer account | bank cash |
+| Transfer | source account | destination account |
 
 ## Project structure
 
@@ -110,10 +175,15 @@ src/main/java/com/minibank
 ├── common/       shared DTOs (PageResponse) and exception handling
 ├── config/       Clock and OpenAPI configuration
 ├── security/     SecurityConfig, JWT encoder/decoder, TokenService, CurrentUser
+├── transaction/  BankTransaction + LedgerEntry, TransactionService (locking, limits, idempotency), controller
 └── user/         User entity, repository, service, /users/me, admin bootstrap
 src/main/resources
 ├── application.yml
-└── db/migration/ V1__create_users_table.sql, V2__create_accounts_table.sql
+└── db/migration/ V1 users, V2 accounts, V3 transactions + ledger (with balance and append-only triggers)
+scripts/
+├── setup-dev-database.ps1   creates the PostgreSQL role and database from .env
+├── wait-for-app.ps1         waits until the API answers
+└── concurrency-check.ps1    fires parallel requests to prove locking and idempotency
 ```
 
 ## Getting started (Windows)
@@ -172,7 +242,13 @@ Flyway creates the tables on first start. Open **http://localhost:8080/swagger-u
 | GET | `/api/v1/accounts` | CUSTOMER | List my accounts |
 | GET | `/api/v1/accounts/{accountNumber}` | owner or ADMIN | One account (`404` if it isn't yours) |
 | POST | `/api/v1/accounts/{accountNumber}/close` | owner | Close an account with zero balance |
+| POST | `/api/v1/accounts/{accountNumber}/deposit` | owner or ADMIN | Deposit `{"amount": 500.00, "description": "…"}` → `201` |
+| POST | `/api/v1/accounts/{accountNumber}/withdraw` | owner | Withdraw `{"amount": 100.00}` → `201` |
+| POST | `/api/v1/transfers` | CUSTOMER | Transfer `{"fromAccount", "toAccount", "amount", "description"}` → `201` |
+| GET | `/api/v1/transactions/{reference}` | participant or ADMIN | One transaction (`404` for anyone else) |
 | GET | `/api/v1/admin/users` | ADMIN | Paginated list of users |
+
+All three money-movement endpoints **require** an `Idempotency-Key` header (8–100 characters: letters, digits, `-`, `_`; a UUID is ideal). Sending the same request again with the same key returns the original transaction with `Idempotent-Replayed: true` and moves no money. Reusing a key for a *different* request is refused with `IDEMPOTENCY_KEY_REUSED`. `balanceAfter` in a response is the balance of *your* account after the transaction.
 
 ### Account rules
 
@@ -180,8 +256,9 @@ Flyway creates the tables on first start. Open **http://localhost:8080/swagger-u
 |---|---|---|
 | `currency` | `BDT` | Currency of new accounts |
 | `max-per-customer` | `5` | Maximum open (not closed) accounts per customer |
-| `daily-transfer-limit.savings` | `50000.00` | Per-account daily transfer limit (enforced in Part 3) |
+| `daily-transfer-limit.savings` | `50000.00` | Total a savings account may send by transfer per day |
 | `daily-transfer-limit.current` | `200000.00` | Same, for current accounts |
+| `app.transactions.business-time-zone` | `Asia/Dhaka` | When "today" starts for the daily limit |
 
 ### Try it with PowerShell
 ```powershell
@@ -196,7 +273,19 @@ Invoke-RestMethod -Uri http://localhost:8080/api/v1/users/me -Headers $auth
 $account = Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/v1/accounts -Headers $auth `
   -ContentType "application/json" -Body '{"type":"SAVINGS"}'
 Invoke-RestMethod -Uri http://localhost:8080/api/v1/accounts -Headers $auth
+
+# Deposit, with an idempotency key (run it twice: the second call is a replay, the balance changes once)
+$key = @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/accounts/$($account.accountNumber)/deposit" `
+  -Headers ($auth + $key) -ContentType "application/json" -Body '{"amount":1500.00,"description":"Salary"}'
 ```
+
+### Prove the concurrency guarantees
+With the app running:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\concurrency-check.ps1
+```
+It fires 40 crossing transfers (deadlock test), 60 simultaneous transfers against a balance that covers only 40 (overdraft race), and 20 identical requests with one idempotency key, then checks that exactly the right number succeed and that no money is created or lost.
 
 ### Error format
 Every error (including 401 and 403 from the security layer) uses the same JSON shape:
@@ -215,16 +304,23 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 |---|---|---|
 | 400 | `VALIDATION_ERROR` | A body field, path variable or parameter is invalid |
 | 400 | `MALFORMED_REQUEST` | Body missing, invalid JSON, or wrong value type (e.g. unknown account type) |
+| 400 | `MISSING_HEADER` | A required header (e.g. `Idempotency-Key`) is missing |
 | 401 | `UNAUTHORIZED` | No token, or the token is invalid or expired |
 | 401 | `INVALID_CREDENTIALS` | Wrong email or password at login |
 | 403 | `FORBIDDEN` | Valid token, but the role isn't allowed |
 | 403 | `USER_DISABLED` | The user was disabled after the token was issued |
-| 404 | `NOT_FOUND` / `ACCOUNT_NOT_FOUND` | Doesn't exist, or isn't yours |
+| 404 | `NOT_FOUND` / `ACCOUNT_NOT_FOUND` / `TRANSACTION_NOT_FOUND` | Doesn't exist, or isn't yours |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for this URL |
 | 409 | `EMAIL_ALREADY_REGISTERED` | Email is already taken |
 | 409 | `ACCOUNT_CLOSED` / `ACCOUNT_FROZEN` | Account state doesn't allow the action |
 | 409 | `ACCOUNT_BALANCE_NOT_ZERO` | Tried to close an account that still holds money |
 | 422 | `ACCOUNT_LIMIT_REACHED` | Customer already has the maximum number of open accounts |
+| 422 | `INSUFFICIENT_FUNDS` | Balance too low for the withdrawal or transfer |
+| 422 | `DAILY_LIMIT_EXCEEDED` | Transfer would pass today's limit; response includes `dailyLimit`, `usedToday`, `remainingToday` |
+| 422 | `SAME_ACCOUNT_TRANSFER` | Source and destination are the same |
+| 422 | `DESTINATION_ACCOUNT_NOT_FOUND` / `DESTINATION_ACCOUNT_UNAVAILABLE` | Recipient account doesn't exist, or can't receive money |
+| 422 | `CURRENCY_MISMATCH` | Accounts use different currencies |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Same `Idempotency-Key` sent with a different request |
 | 500 | `INTERNAL_ERROR` | Unexpected error (details are logged, never returned) |
 
 ## Security decisions
@@ -238,6 +334,10 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - **Account numbers** are random (`SecureRandom`), not sequential, so they can't be guessed or counted, and their Luhn check digit catches typing mistakes.
 - **Race conditions**: opening an account locks the owner's row (`SELECT … FOR UPDATE`), so parallel requests can't exceed the account limit. Closing locks the account row, so a deposit can't slip in between the zero-balance check and the status change.
 - **Server decides account fields**: clients choose only the type. Owner, number, currency, limit and the zero opening balance are set by the server.
+- **Money movement** is one `@Transactional` method per operation. Every account involved is locked with `SELECT … FOR UPDATE` **in ascending id order**, so two opposite transfers can't deadlock and two withdrawals can't both pass the balance check.
+- **The database is the last line of defence**: `balance >= 0` CHECK, a deferred trigger that rejects any transaction whose debits ≠ credits, and triggers that make `transactions` and `ledger_entries` append-only.
+- **Idempotency**: a unique index on `(initiated_by, idempotency_key)` plus a PostgreSQL advisory lock per key; concurrent duplicates queue up and replay the first result. A SHA-256 fingerprint of the request detects a key reused for a different request.
+- **Transaction privacy**: a transfer's recipient sees their own `balanceAfter`, never the sender's; outsiders get `404`. Frozen and closed recipient accounts share one error code so their state isn't revealed.
 - **Least privilege database user**: the app connects as `minibank_app`, not as a superuser.
 - **Schema** changes only through Flyway; Hibernate runs in `validate` mode.
 
@@ -245,6 +345,6 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 
 - [x] **Part 1**: Setup, Flyway, users, registration, login, JWT, roles, Swagger
 - [x] **Part 2**: Savings/current accounts, ownership checks
-- [ ] **Part 3**: Deposit, withdraw, transfer (ACID, pessimistic locking, double-entry ledger, daily limits, idempotency)
+- [x] **Part 3**: Deposit, withdraw, transfer (ACID, pessimistic locking, double-entry ledger, daily limits, idempotency)
 - [ ] **Part 4**: Transaction history, mini statement, admin tools, account freezing, audit log
 - [ ] **Part 5**: Full error catalogue, integration and concurrency tests, Docker Compose, GitHub Actions

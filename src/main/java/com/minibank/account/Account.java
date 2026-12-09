@@ -28,8 +28,9 @@ import jakarta.persistence.Version;
  * the service. For example, {@link #close(Instant)} itself refuses to close an account
  * that still holds money, so no caller can forget that check.
  *
- * <p>There is deliberately no {@code setBalance}. In Part 3 the balance only changes
- * through deposit/withdraw methods that run under a database lock and write a ledger entry.
+ * <p>There is deliberately no {@code setBalance}. The balance only changes through
+ * {@link #debit} and {@link #credit}, which TransactionService calls while holding a
+ * database lock on the row and while writing the matching ledger entries.
  */
 @Entity
 @Table(name = "accounts")
@@ -123,6 +124,45 @@ public class Account {
         }
         this.status = AccountStatus.CLOSED;
         this.closedAt = Objects.requireNonNull(now);
+    }
+
+    /**
+     * Takes money out. The caller must hold a database lock on this row
+     * (see TransactionService), otherwise two withdrawals could both pass the balance check.
+     */
+    public void debit(BigDecimal amount) {
+        requirePositive(amount);
+        assertActive();
+        if (balance.compareTo(amount) < 0) {
+            throw new InsufficientFundsException();
+        }
+        balance = balance.subtract(amount);
+    }
+
+    /** Puts money in. The caller must hold a database lock on this row. */
+    public void credit(BigDecimal amount) {
+        requirePositive(amount);
+        assertActive();
+        balance = balance.add(amount);
+    }
+
+    /** Money can only move in or out of an ACTIVE account. */
+    public void assertActive() {
+        switch (status) {
+            case ACTIVE -> { }
+            case FROZEN -> throw AccountStateException.frozen();
+            case CLOSED -> throw AccountStateException.closed();
+        }
+    }
+
+    public boolean isActive() {
+        return status == AccountStatus.ACTIVE;
+    }
+
+    private static void requirePositive(BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0 || amount.scale() > MONEY_SCALE) {
+            throw new IllegalArgumentException("Amount must be positive with at most 2 decimals");
+        }
     }
 
     public boolean isOwnedBy(Long userId) {

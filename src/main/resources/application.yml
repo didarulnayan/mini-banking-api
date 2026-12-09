@@ -40,6 +40,8 @@ app:
     daily-transfer-limit:             # per account, enforced in Part 3
       savings: 50000.00
       current: 200000.00
+  transactions:
+    business-time-zone: Asia/Dhaka    # "today" for daily limits starts at local midnight
   admin:
     # The first admin is created at startup only if both values are present.
     email: ${ADMIN_EMAIL:}
