@@ -1,0 +1,46 @@
+# Local stack: PostgreSQL + the API.
+#
+#   1. Copy .env.example to .env and fill in DB_PASSWORD, JWT_SECRET (and optionally ADMIN_*)
+#   2. docker compose up --build
+#   3. Open http://localhost:8080/swagger-ui.html
+#
+# Docker Compose reads .env automatically for the ${...} values below.
+# Note: inside this container POSTGRES_USER is the database owner. That's fine for
+# local development; a production database would use a separate, non-owner app role.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: minibank
+      POSTGRES_USER: ${DB_USERNAME:-minibank_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:5433:5432"   # host port 5433, so it doesn't clash with a local PostgreSQL on 5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d minibank"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/minibank
+      DB_USERNAME: ${DB_USERNAME:-minibank_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_EXPIRATION: ${JWT_EXPIRATION:-30m}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

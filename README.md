@@ -1,10 +1,12 @@
 # Mini Banking REST API
 
+[![CI](https://github.com/didarulnayan/mini-banking-api/actions/workflows/ci.yml/badge.svg)](https://github.com/didarulnayan/mini-banking-api/actions/workflows/ci.yml)
+
 A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests, daily transfer limits, statements, admin tools and a tamper-proof audit log.
 
-> **Status:** Parts 1–4 of 5 done (identity, security, accounts, money movement, history, admin, audit). See the [roadmap](#roadmap).
+> **Status:** all 5 parts done: identity and security, accounts, money movement, history/admin/audit, and quality (integration and concurrency tests, Docker, CI). See the [roadmap](#roadmap).
 
-## Features (so far)
+## Features
 
 - Customer registration with validation and **BCrypt** password hashing
 - Login that returns a signed **JWT** (HS256, 30-minute expiry)
@@ -36,8 +38,9 @@ A banking backend built with **Java 25** and **Spring Boot 4**: JWT authenticati
 | Security | Spring Security 7, OAuth2 Resource Server (JWT), BCrypt |
 | Persistence | PostgreSQL 18, Spring Data JPA (Hibernate), Flyway |
 | API docs | springdoc-openapi (Swagger UI) |
-| Tests | JUnit 5, Mockito, AssertJ |
+| Tests | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (embedded PostgreSQL fallback), JaCoCo |
 | Build | Maven (wrapper included) |
+| Delivery | Docker (multi-stage, non-root), Docker Compose, GitHub Actions |
 
 ## Architecture
 
@@ -196,6 +199,10 @@ src/main/java/com/minibank
 src/main/resources
 ├── application.yml
 └── db/migration/ V1 users, V2 accounts, V3 transactions + ledger (balance and append-only triggers), V4 audit log
+src/test/java/com/minibank
+├── …/*Test.java   unit tests
+└── it/            integration tests (*IT) + TestDatabase (Testcontainers or embedded PostgreSQL)
+Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 scripts/
 ├── setup-dev-database.ps1   creates the PostgreSQL role and database from .env
 ├── wait-for-app.ps1         waits until the API answers
@@ -203,14 +210,25 @@ scripts/
 └── concurrency-check.ps1    fires parallel requests to prove locking and idempotency
 ```
 
-## Getting started (Windows)
+## Getting started
 
-### Prerequisites
+Two ways to run it: **Docker Compose** (nothing to install except Docker) or **locally** with a JDK and PostgreSQL.
+
+### Option A: Docker Compose
+```powershell
+Copy-Item .env.example .env      # then fill in DB_PASSWORD and JWT_SECRET (see step 1 below)
+docker compose up --build
+```
+The API runs at **http://localhost:8080/swagger-ui.html**; PostgreSQL is published on `localhost:5433` (not 5432, so it doesn't clash with a local install). `docker compose down -v` removes everything, including the data volume.
+
+### Option B: Local (Windows)
+
+#### Prerequisites
 - JDK 25 (`java -version`)
 - PostgreSQL 18 with Command Line Tools (`psql --version`)
 - Git
 
-### 1. Configure secrets
+#### 1. Configure secrets
 ```powershell
 Copy-Item .env.example .env
 ```
@@ -220,22 +238,39 @@ Edit `.env` and replace every placeholder. Generate random values with:
 ```
 `.env` is git-ignored. Never commit it.
 
-### 2. Create the database and app user
+#### 2. Create the database and app user
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-dev-database.ps1
 ```
 It asks for your PostgreSQL superuser (`postgres`) password once, then creates a non-superuser role and a database owned by it.
 
-### 3. Run
+#### 3. Run
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 Flyway creates the tables on first start. Open **http://localhost:8080/swagger-ui.html**.
 
-### 4. Run tests
+## Tests
+
 ```powershell
-.\mvnw.cmd test
+.\mvnw.cmd test      # 66 unit tests, no database, a few seconds
+.\mvnw.cmd verify    # + 19 integration tests against real PostgreSQL, coverage report and gate
 ```
+
+| Kind | Naming | What it covers |
+|---|---|---|
+| Unit (Surefire) | `*Test` | Business rules with Mockito: lock order, limits, idempotency, freezing, audit, validation of money |
+| Integration (Failsafe) | `*IT` | Full Spring context + PostgreSQL 18: concurrency (overdraft race, crossing transfers, duplicate retries), rollback on failure, database triggers and constraints, HTTP security (401/403/404), admin flows |
+| Scripts (running app) | `scripts/*.ps1` | End-to-end smoke test and HTTP-level concurrency attack |
+
+Integration tests start PostgreSQL in Docker with **Testcontainers** when Docker is available, and otherwise use an **embedded PostgreSQL 18** binary, so they also run on machines without Docker. Set `TEST_DATABASE=embedded` to force the embedded one. Coverage: `target/site/jacoco/index.html`; the build fails below 80% line coverage.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+1. **Build and test**: `mvnw verify` on JDK 25 (unit + integration tests with Testcontainers, coverage gate); test and coverage reports are uploaded as artifacts.
+2. **Docker end to end**: builds the image, starts `docker compose` with throwaway secrets generated for the run, then runs `smoke-test.ps1` and `concurrency-check.ps1` against the containers.
 
 ## Environment variables
 
@@ -255,6 +290,7 @@ Flyway creates the tables on first start. Open **http://localhost:8080/swagger-u
 | POST | `/api/v1/auth/register` | public | Register a customer → `201` |
 | POST | `/api/v1/auth/login` | public | Get a JWT |
 | GET | `/api/v1/users/me` | authenticated | Current user's profile |
+| GET | `/actuator/health` | public | `{"status":"UP"}` for Docker and monitoring (no internal details) |
 | POST | `/api/v1/accounts` | CUSTOMER | Open an account `{"type": "SAVINGS" \| "CURRENT"}` → `201` + `Location` |
 | GET | `/api/v1/accounts` | CUSTOMER | List my accounts |
 | GET | `/api/v1/accounts/{accountNumber}` | owner or ADMIN | One account (`404` if it isn't yours) |
@@ -385,4 +421,4 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - [x] **Part 2**: Savings/current accounts, ownership checks
 - [x] **Part 3**: Deposit, withdraw, transfer (ACID, pessimistic locking, double-entry ledger, daily limits, idempotency)
 - [x] **Part 4**: Transaction history, mini statement, admin tools, account freezing, audit log
-- [ ] **Part 5**: Full error catalogue, integration and concurrency tests, Docker Compose, GitHub Actions
+- [x] **Part 5**: Full error catalogue, integration and concurrency tests, Docker Compose, GitHub Actions
