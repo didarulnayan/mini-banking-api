@@ -1,0 +1,98 @@
+package com.minibank.auth;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.minibank.auth.dto.AuthResponse;
+import com.minibank.auth.dto.LoginRequest;
+import com.minibank.auth.dto.RegisterRequest;
+import com.minibank.common.exception.EmailAlreadyRegisteredException;
+import com.minibank.common.exception.InvalidCredentialsException;
+import com.minibank.security.TokenService;
+import com.minibank.security.TokenService.IssuedToken;
+import com.minibank.user.Role;
+import com.minibank.user.User;
+import com.minibank.user.UserRepository;
+import com.minibank.user.dto.UserResponse;
+
+/**
+ * Business logic for signing up and logging in. Controllers stay thin and call this.
+ *
+ * <p>Dependencies arrive through the constructor (constructor injection): Spring sees
+ * that this @Service needs a UserRepository, a PasswordEncoder and a TokenService,
+ * creates those first and passes them in. Nothing here uses {@code new} for them.
+ */
+@Service
+public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final TokenService tokenService;
+
+    /**
+     * A real BCrypt hash of a random value. When someone logs in with an unknown email
+     * we still run one BCrypt check against this, so the response takes the same time
+     * as for a real customer. Otherwise response time would reveal which emails exist.
+     */
+    private final String dummyPasswordHash;
+
+    public AuthService(UserRepository userRepository,
+                       PasswordEncoder passwordEncoder,
+                       TokenService tokenService) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.tokenService = tokenService;
+        this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
+    }
+
+    /** New sign-ups are always CUSTOMERs. Admins are never created through this endpoint. */
+    @Transactional
+    public UserResponse register(RegisterRequest request) {
+        String email = User.normalizeEmail(request.email());
+        if (userRepository.existsByEmail(email)) {
+            throw new EmailAlreadyRegisteredException();
+        }
+
+        String passwordHash = passwordEncoder.encode(request.password());
+        User user = new User(request.fullName(), email, passwordHash, Role.CUSTOMER);
+
+        try {
+            // saveAndFlush sends the INSERT now, so a unique-index violation surfaces here.
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException e) {
+            // Two sign-ups with the same email at the same moment: both passed the
+            // exists check, but the database unique index lets only one win.
+            throw new EmailAlreadyRegisteredException();
+        }
+
+        log.info("Registered new customer userId={}", user.getId());
+        return UserResponse.from(user);
+    }
+
+    @Transactional(readOnly = true)
+    public AuthResponse login(LoginRequest request) {
+        Optional<User> found = userRepository.findByEmail(User.normalizeEmail(request.email()));
+
+        String hashToCheck = found.map(User::getPasswordHash).orElse(dummyPasswordHash);
+        boolean passwordMatches = passwordEncoder.matches(request.password(), hashToCheck);
+
+        if (found.isEmpty() || !passwordMatches || !found.get().isActive()) {
+            log.warn("Failed login attempt");
+            throw new InvalidCredentialsException();
+        }
+
+        User user = found.get();
+        IssuedToken token = tokenService.issue(user);
+        log.info("User logged in userId={}", user.getId());
+        return AuthResponse.bearer(token.value(), token.expiresInSeconds(), token.expiresAt());
+    }
+}

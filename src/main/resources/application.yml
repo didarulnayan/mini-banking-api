@@ -1,0 +1,53 @@
+# Main configuration. Secrets are NEVER written here: they come from environment
+# variables, or from a local .env file (git-ignored) imported on the next line.
+spring:
+  application:
+    name: mini-banking-api
+  config:
+    # Reads KEY=VALUE lines from ./.env if the file exists (handy for local dev).
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/minibank}
+    username: ${DB_USERNAME:minibank_app}
+    password: ${DB_PASSWORD}          # no default on purpose: the app must not start without it
+
+  jpa:
+    open-in-view: false               # DB access only inside services, never while rendering JSON
+    hibernate:
+      ddl-auto: validate              # Flyway owns the schema; Hibernate only checks it matches
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC              # store every timestamp in UTC
+
+  flyway:
+    locations: classpath:db/migration
+
+  data:
+    web:
+      pageable:
+        max-page-size: 100            # stop clients from requesting a million rows
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}             # Base64 string, at least 32 bytes once decoded
+    expiration: ${JWT_EXPIRATION:30m}
+    issuer: mini-banking-api
+  accounts:
+    currency: BDT                     # ISO 4217 code for every new account
+    max-per-customer: 5               # open (not closed) accounts per customer
+    daily-transfer-limit:             # per account, enforced in Part 3
+      savings: 50000.00
+      current: 200000.00
+  admin:
+    # The first admin is created at startup only if both values are present.
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    full-name: ${ADMIN_FULL_NAME:System Administrator}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
