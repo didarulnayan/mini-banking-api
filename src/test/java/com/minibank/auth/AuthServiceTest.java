@@ -3,6 +3,7 @@ package com.minibank.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -45,6 +46,9 @@ class AuthServiceTest {
     @Mock
     private TokenService tokenService;
 
+    @Mock
+    private com.minibank.audit.AuditService auditService;
+
     // A real encoder at the lowest cost (4) so tests stay fast.
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
 
@@ -52,7 +56,7 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenService);
+        authService = new AuthService(userRepository, passwordEncoder, tokenService, auditService);
     }
 
     @Test
@@ -126,5 +130,20 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.login(new LoginRequest("nobody@example.com", "Str0ngPassw0rd")))
                 .isInstanceOf(InvalidCredentialsException.class)
                 .hasMessage("Invalid email or password");
+    }
+
+    @Test
+    void login_failureIsAuditedAsRejectedWithoutRevealingItToTheClient() {
+        when(userRepository.findByEmail("nobody@example.com")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("Nobody@Example.com", "Whatever1")))
+                .isInstanceOf(InvalidCredentialsException.class);
+
+        ArgumentCaptor<com.minibank.audit.AuditEvent> event = ArgumentCaptor.forClass(com.minibank.audit.AuditEvent.class);
+        verify(auditService).recordRejected(event.capture(), eq("INVALID_CREDENTIALS"));
+        assertThat(event.getValue().action()).isEqualTo(com.minibank.audit.AuditAction.LOGIN_FAILED);
+        assertThat(event.getValue().details())
+                .containsEntry("email", "nobody@example.com")
+                .containsEntry("reason", "UNKNOWN_EMAIL");
     }
 }
