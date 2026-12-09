@@ -87,6 +87,21 @@ public class User {
         this.updatedAt = Instant.now();
     }
 
+    /** A disabled user can't log in or move money; existing data is kept. */
+    public void disable() {
+        if (status == UserStatus.DISABLED) {
+            throw UserStateException.alreadyDisabled();
+        }
+        status = UserStatus.DISABLED;
+    }
+
+    public void enable() {
+        if (status == UserStatus.ACTIVE) {
+            throw UserStateException.alreadyActive();
+        }
+        status = UserStatus.ACTIVE;
+    }
+
     public boolean isActive() {
         return status == UserStatus.ACTIVE;
     }

@@ -24,6 +24,10 @@ public class AccountStateException extends BusinessException {
         return new AccountStateException("ACCOUNT_CLOSED", "This account is closed");
     }
 
+    public static AccountStateException notFrozen() {
+        return new AccountStateException("ACCOUNT_NOT_FROZEN", "This account is not frozen");
+    }
+
     public static AccountStateException frozen() {
         return new AccountStateException("ACCOUNT_FROZEN",
                 "This account is frozen. Please contact the bank.");
