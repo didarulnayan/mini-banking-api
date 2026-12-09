@@ -127,6 +127,26 @@ public class Account {
     }
 
     /**
+     * Freezing stops all money movement in and out (suspected fraud, court order...).
+     * The owner can still see the account. Only an ACTIVE account can be frozen.
+     */
+    public void freeze() {
+        switch (status) {
+            case ACTIVE -> status = AccountStatus.FROZEN;
+            case FROZEN -> throw AccountStateException.frozen();
+            case CLOSED -> throw AccountStateException.closed();
+        }
+    }
+
+    public void unfreeze() {
+        switch (status) {
+            case FROZEN -> status = AccountStatus.ACTIVE;
+            case ACTIVE -> throw AccountStateException.notFrozen();
+            case CLOSED -> throw AccountStateException.closed();
+        }
+    }
+
+    /**
      * Takes money out. The caller must hold a database lock on this row
      * (see TransactionService), otherwise two withdrawals could both pass the balance check.
      */

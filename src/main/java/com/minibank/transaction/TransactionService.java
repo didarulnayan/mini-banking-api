@@ -19,6 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.minibank.account.Account;
 import com.minibank.account.AccountNotFoundException;
 import com.minibank.account.AccountRepository;
+import com.minibank.audit.AuditAction;
+import com.minibank.audit.AuditEvent;
+import com.minibank.audit.AuditService;
+import com.minibank.audit.AuditTargetType;
 import com.minibank.common.exception.UserNotActiveException;
 import com.minibank.security.AuthenticatedUser;
 import com.minibank.transaction.dto.AmountRequest;
@@ -58,17 +62,20 @@ public class TransactionService {
     private final UserRepository userRepository;
     private final TransactionProperties properties;
     private final Clock clock;
+    private final AuditService auditService;
 
     public TransactionService(BankTransactionRepository transactionRepository,
                               AccountRepository accountRepository,
                               UserRepository userRepository,
                               TransactionProperties properties,
-                              Clock clock) {
+                              Clock clock,
+                              AuditService auditService) {
         this.transactionRepository = transactionRepository;
         this.accountRepository = accountRepository;
         this.userRepository = userRepository;
         this.properties = properties;
         this.clock = clock;
+        this.auditService = auditService;
     }
 
     /**
@@ -98,6 +105,7 @@ public class TransactionService {
         BankTransaction tx = BankTransaction.deposit(account, request.amount(), description,
                 initiator, key, clock.instant());
         transactionRepository.save(tx);
+        audit(AuditAction.DEPOSIT, caller, tx);
         log.info("Deposit {} posted: account id={} amount={}", tx.getReference(), account.getId(), tx.getAmount());
         return new TransactionResult(TransactionResponse.from(tx, account), false);
     }
@@ -124,6 +132,7 @@ public class TransactionService {
         BankTransaction tx = BankTransaction.withdrawal(account, request.amount(), description,
                 initiator, key, clock.instant());
         transactionRepository.save(tx);
+        audit(AuditAction.WITHDRAWAL, caller, tx);
         log.info("Withdrawal {} posted: account id={} amount={}", tx.getReference(), account.getId(), tx.getAmount());
         return new TransactionResult(TransactionResponse.from(tx, account), false);
     }
@@ -167,6 +176,7 @@ public class TransactionService {
         BankTransaction tx = BankTransaction.transfer(source, destination, request.amount(), description,
                 initiator, key, clock.instant());
         transactionRepository.save(tx);
+        audit(AuditAction.TRANSFER, caller, tx);
         log.info("Transfer {} posted: from id={} to id={} amount={}",
                 tx.getReference(), source.getId(), destination.getId(), tx.getAmount());
         return new TransactionResult(TransactionResponse.from(tx, source), false);
@@ -188,6 +198,16 @@ public class TransactionService {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Same database transaction as the money movement: both commit, or neither. */
+    private void audit(AuditAction action, AuthenticatedUser caller, BankTransaction tx) {
+        auditService.record(AuditEvent.of(action).actor(caller)
+                .target(AuditTargetType.TRANSACTION, tx.getReference())
+                .detail("amount", tx.getAmount())
+                .detail("currency", tx.getCurrency())
+                .detail("from", tx.getSourceAccount() == null ? null : tx.getSourceAccount().getAccountNumber())
+                .detail("to", tx.getDestinationAccount() == null ? null : tx.getDestinationAccount().getAccountNumber()));
+    }
 
     /**
      * Serialises requests that share an Idempotency-Key, then checks for an earlier result.

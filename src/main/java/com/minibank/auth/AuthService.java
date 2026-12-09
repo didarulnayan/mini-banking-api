@@ -10,6 +10,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.minibank.audit.AuditAction;
+import com.minibank.audit.AuditEvent;
+import com.minibank.audit.AuditService;
+import com.minibank.audit.AuditTargetType;
 import com.minibank.auth.dto.AuthResponse;
 import com.minibank.auth.dto.LoginRequest;
 import com.minibank.auth.dto.RegisterRequest;
@@ -37,6 +41,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
+    private final AuditService auditService;
 
     /**
      * A real BCrypt hash of a random value. When someone logs in with an unknown email
@@ -47,10 +52,12 @@ public class AuthService {
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
-                       TokenService tokenService) {
+                       TokenService tokenService,
+                       AuditService auditService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
+        this.auditService = auditService;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -74,24 +81,39 @@ public class AuthService {
             throw new EmailAlreadyRegisteredException();
         }
 
+        auditService.record(AuditEvent.of(AuditAction.USER_REGISTERED)
+                .actor(user).target(AuditTargetType.USER, user.getId()));
         log.info("Registered new customer userId={}", user.getId());
         return UserResponse.from(user);
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * {@code noRollbackFor}: a failed login throws, but the LOGIN_FAILED audit row written
+     * just before must still be committed. That row is how brute-force attempts are spotted.
+     */
+    @Transactional(noRollbackFor = InvalidCredentialsException.class)
     public AuthResponse login(LoginRequest request) {
-        Optional<User> found = userRepository.findByEmail(User.normalizeEmail(request.email()));
+        String email = User.normalizeEmail(request.email());
+        Optional<User> found = userRepository.findByEmail(email);
 
         String hashToCheck = found.map(User::getPasswordHash).orElse(dummyPasswordHash);
         boolean passwordMatches = passwordEncoder.matches(request.password(), hashToCheck);
 
         if (found.isEmpty() || !passwordMatches || !found.get().isActive()) {
             log.warn("Failed login attempt");
+            auditService.recordRejected(AuditEvent.of(AuditAction.LOGIN_FAILED)
+                    .target(AuditTargetType.USER, found.map(User::getId).orElse(null))
+                    .detail("email", email)
+                    .detail("reason", found.isEmpty() ? "UNKNOWN_EMAIL"
+                            : passwordMatches ? "USER_DISABLED" : "WRONG_PASSWORD"),
+                    "INVALID_CREDENTIALS");
             throw new InvalidCredentialsException();
         }
 
         User user = found.get();
         IssuedToken token = tokenService.issue(user);
+        auditService.record(AuditEvent.of(AuditAction.LOGIN_SUCCEEDED)
+                .actor(user).target(AuditTargetType.USER, user.getId()));
         log.info("User logged in userId={}", user.getId());
         return AuthResponse.bearer(token.value(), token.expiresInSeconds(), token.expiresAt());
     }

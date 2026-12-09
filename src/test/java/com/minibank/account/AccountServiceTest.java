@@ -48,6 +48,9 @@ class AccountServiceTest {
     @Mock
     private AccountNumberGenerator numberGenerator;
 
+    @Mock
+    private com.minibank.audit.AuditService auditService;
+
     private AccountService service;
     private User owner;
 
@@ -56,7 +59,7 @@ class AccountServiceTest {
         AccountProperties properties = new AccountProperties("BDT", 5,
                 new AccountProperties.DailyTransferLimit(new BigDecimal("50000.00"), new BigDecimal("200000.00")));
         service = new AccountService(accountRepository, userRepository, numberGenerator, properties,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC), auditService);
 
         owner = new User("Ayesha", "ayesha@example.com", "hash", Role.CUSTOMER);
         ReflectionTestUtils.setField(owner, "id", 7L);

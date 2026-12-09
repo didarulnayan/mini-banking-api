@@ -9,6 +9,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.minibank.account.dto.AccountResponse;
+import com.minibank.audit.AuditAction;
+import com.minibank.audit.AuditEvent;
+import com.minibank.audit.AuditService;
+import com.minibank.audit.AuditTargetType;
 import com.minibank.account.dto.OpenAccountRequest;
 import com.minibank.common.exception.ResourceNotFoundException;
 import com.minibank.common.exception.UserNotActiveException;
@@ -37,17 +41,20 @@ public class AccountService {
     private final AccountNumberGenerator numberGenerator;
     private final AccountProperties properties;
     private final Clock clock;
+    private final AuditService auditService;
 
     public AccountService(AccountRepository accountRepository,
                           UserRepository userRepository,
                           AccountNumberGenerator numberGenerator,
                           AccountProperties properties,
-                          Clock clock) {
+                          Clock clock,
+                          AuditService auditService) {
         this.accountRepository = accountRepository;
         this.userRepository = userRepository;
         this.numberGenerator = numberGenerator;
         this.properties = properties;
         this.clock = clock;
+        this.auditService = auditService;
     }
 
     @Transactional
@@ -73,6 +80,9 @@ public class AccountService {
                 properties.dailyTransferLimitFor(request.type()));
         accountRepository.save(account);
 
+        auditService.record(AuditEvent.of(AuditAction.ACCOUNT_OPENED).actor(caller)
+                .target(AuditTargetType.ACCOUNT, account.getAccountNumber())
+                .detail("type", account.getType()));
         log.info("Opened {} account id={} for userId={}", account.getType(), account.getId(), owner.getId());
         return AccountResponse.from(account);
     }
@@ -100,15 +110,18 @@ public class AccountService {
         // No save() needed: the entity is "managed" inside this transaction, so Hibernate
         // notices the change and writes an UPDATE when the transaction commits.
 
+        auditService.record(AuditEvent.of(AuditAction.ACCOUNT_CLOSED).actor(caller)
+                .target(AuditTargetType.ACCOUNT, account.getAccountNumber()));
         log.info("Closed account id={} by userId={}", account.getId(), caller.id());
         return AccountResponse.from(account);
     }
 
     /**
      * The single place that decides "may this caller see this account?".
-     * Part 3 (deposits, statements) reuses it.
+     * Statements and history reuse it.
      */
-    Account findAccessibleAccount(AuthenticatedUser caller, String accountNumber) {
+    @Transactional(readOnly = true)
+    public Account findAccessibleAccount(AuthenticatedUser caller, String accountNumber) {
         return (caller.isAdmin()
                 ? accountRepository.findByAccountNumber(accountNumber)
                 : accountRepository.findByAccountNumberAndOwnerId(accountNumber, caller.id()))
