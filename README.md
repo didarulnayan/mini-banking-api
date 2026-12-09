@@ -1,8 +1,8 @@
 # Mini Banking REST API
 
-A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests and daily transfer limits.
+A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests, daily transfer limits, statements, admin tools and a tamper-proof audit log.
 
-> **Status:** Parts 1–3 of 5 done (identity, security, accounts, money movement). See the [roadmap](#roadmap).
+> **Status:** Parts 1–4 of 5 done (identity, security, accounts, money movement, history, admin, audit). See the [roadmap](#roadmap).
 
 ## Features (so far)
 
@@ -19,6 +19,9 @@ A banking backend built with **Java 25** and **Spring Boot 4**: JWT authenticati
 - **Double-entry ledger**: every transaction writes balanced DEBIT/CREDIT entries, enforced by a database trigger at commit; posted records are append-only
 - **Idempotency keys** on every money movement: a retried request never moves money twice
 - **Daily transfer limit** per account, reset at local midnight in the bank's time zone (`Asia/Dhaka`)
+- **Transaction history** (paginated, date filter) and **mini statement**, read from the ledger with the running balance on every line
+- **Admin tools**: search users, accounts and all transactions; freeze/unfreeze accounts; disable/enable users (a reason is mandatory)
+- **Audit log** of logins (including failed ones), account changes, money movements (including rejected ones) and admin actions; append-only in the database
 - Money stored as `NUMERIC(19,2)` / `BigDecimal`, guarded by database CHECK constraints
 - Database schema versioned with **Flyway**
 - Consistent JSON errors (RFC 7807 `ProblemDetail`) with a stable `code` on every response
@@ -130,6 +133,7 @@ erDiagram
     users ||--o{ transactions : initiates
     transactions ||--|{ ledger_entries : "2+ balanced entries"
     accounts ||--o{ ledger_entries : "customer side"
+    users ||--o{ audit_logs : "actor"
     transactions {
         bigint id PK
         uuid reference UK "public id"
@@ -154,6 +158,17 @@ erDiagram
         numeric balance_after "account balance after posting"
         timestamptz created_at
     }
+    audit_logs {
+        bigint id PK
+        timestamptz occurred_at
+        bigint actor_user_id FK "null if anonymous"
+        varchar action "e.g. TRANSFER, ACCOUNT_FROZEN"
+        varchar outcome "SUCCESS | FAILURE"
+        varchar target_type "USER | ACCOUNT | TRANSACTION"
+        varchar target_id
+        varchar client_ip
+        text details "small JSON object"
+    }
 ```
 
 How each operation is booked (for a customer account, CREDIT = money in):
@@ -170,19 +185,21 @@ How each operation is booked (for a customer account, CREDIT = money in):
 src/main/java/com/minibank
 ├── MiniBankingApiApplication.java   entry point
 ├── account/      Account entity, repository, service, controller, number generator, DTOs
-├── admin/        admin-only endpoints
+├── admin/        admin-only endpoints (users, accounts, transactions, audit log)
+├── audit/        AuditLog entity, AuditService (success in-transaction, failures after rollback), search
 ├── auth/         register + login (controller, service, DTOs)
-├── common/       shared DTOs (PageResponse) and exception handling
+├── common/       shared DTOs (PageResponse, ReasonRequest), DateRange, exception handling
 ├── config/       Clock and OpenAPI configuration
 ├── security/     SecurityConfig, JWT encoder/decoder, TokenService, CurrentUser
-├── transaction/  BankTransaction + LedgerEntry, TransactionService (locking, limits, idempotency), controller
+├── transaction/  BankTransaction + LedgerEntry, TransactionService (locking, limits, idempotency), statements
 └── user/         User entity, repository, service, /users/me, admin bootstrap
 src/main/resources
 ├── application.yml
-└── db/migration/ V1 users, V2 accounts, V3 transactions + ledger (with balance and append-only triggers)
+└── db/migration/ V1 users, V2 accounts, V3 transactions + ledger (balance and append-only triggers), V4 audit log
 scripts/
 ├── setup-dev-database.ps1   creates the PostgreSQL role and database from .env
 ├── wait-for-app.ps1         waits until the API answers
+├── smoke-test.ps1           end-to-end check of customer and admin flows
 └── concurrency-check.ps1    fires parallel requests to prove locking and idempotency
 ```
 
@@ -246,7 +263,16 @@ Flyway creates the tables on first start. Open **http://localhost:8080/swagger-u
 | POST | `/api/v1/accounts/{accountNumber}/withdraw` | owner | Withdraw `{"amount": 100.00}` → `201` |
 | POST | `/api/v1/transfers` | CUSTOMER | Transfer `{"fromAccount", "toAccount", "amount", "description"}` → `201` |
 | GET | `/api/v1/transactions/{reference}` | participant or ADMIN | One transaction (`404` for anyone else) |
+| GET | `/api/v1/accounts/{accountNumber}/transactions` | owner or ADMIN | History, newest first; `?from=2026-12-01&to=2026-12-31&page=0&size=20` |
+| GET | `/api/v1/accounts/{accountNumber}/mini-statement` | owner or ADMIN | Balance + last 10 transactions |
 | GET | `/api/v1/admin/users` | ADMIN | Paginated list of users |
+| POST | `/api/v1/admin/users/{userId}/disable` · `/enable` | ADMIN | Block or restore a user `{"reason": "…"}` |
+| GET | `/api/v1/admin/accounts` | ADMIN | Search accounts `?status=FROZEN&ownerId=7` |
+| POST | `/api/v1/admin/accounts/{accountNumber}/freeze` · `/unfreeze` | ADMIN | Stop or resume all money movement `{"reason": "…"}` |
+| GET | `/api/v1/admin/transactions` | ADMIN | All transactions `?accountNumber=&type=TRANSFER&from=&to=` |
+| GET | `/api/v1/admin/audit-logs` | ADMIN | Audit trail `?actorUserId=&action=&outcome=FAILURE&targetId=&from=&to=` |
+
+Dates (`from`, `to`) are calendar days in the bank's time zone, both inclusive. History and admin lists are always sorted newest first.
 
 All three money-movement endpoints **require** an `Idempotency-Key` header (8–100 characters: letters, digits, `-`, `_`; a UUID is ideal). Sending the same request again with the same key returns the original transaction with `Idempotent-Replayed: true` and moves no money. Reusing a key for a *different* request is refused with `IDEMPOTENCY_KEY_REUSED`. `balanceAfter` in a response is the balance of *your* account after the transaction.
 
@@ -280,6 +306,12 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/accounts/$($ac
   -Headers ($auth + $key) -ContentType "application/json" -Body '{"amount":1500.00,"description":"Salary"}'
 ```
 
+### Run the end-to-end smoke test
+With the app running (admin checks run when `ADMIN_EMAIL`/`ADMIN_PASSWORD` are in `.env`):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\smoke-test.ps1
+```
+
 ### Prove the concurrency guarantees
 With the app running:
 ```powershell
@@ -305,6 +337,7 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 | 400 | `VALIDATION_ERROR` | A body field, path variable or parameter is invalid |
 | 400 | `MALFORMED_REQUEST` | Body missing, invalid JSON, or wrong value type (e.g. unknown account type) |
 | 400 | `MISSING_HEADER` | A required header (e.g. `Idempotency-Key`) is missing |
+| 400 | `INVALID_DATE_RANGE` | `from` is after `to` |
 | 401 | `UNAUTHORIZED` | No token, or the token is invalid or expired |
 | 401 | `INVALID_CREDENTIALS` | Wrong email or password at login |
 | 403 | `FORBIDDEN` | Valid token, but the role isn't allowed |
@@ -312,7 +345,8 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 | 404 | `NOT_FOUND` / `ACCOUNT_NOT_FOUND` / `TRANSACTION_NOT_FOUND` | Doesn't exist, or isn't yours |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for this URL |
 | 409 | `EMAIL_ALREADY_REGISTERED` | Email is already taken |
-| 409 | `ACCOUNT_CLOSED` / `ACCOUNT_FROZEN` | Account state doesn't allow the action |
+| 409 | `ACCOUNT_CLOSED` / `ACCOUNT_FROZEN` / `ACCOUNT_NOT_FROZEN` | Account state doesn't allow the action |
+| 409 | `USER_ALREADY_DISABLED` / `USER_ALREADY_ACTIVE` | User is already in the requested state |
 | 409 | `ACCOUNT_BALANCE_NOT_ZERO` | Tried to close an account that still holds money |
 | 422 | `ACCOUNT_LIMIT_REACHED` | Customer already has the maximum number of open accounts |
 | 422 | `INSUFFICIENT_FUNDS` | Balance too low for the withdrawal or transfer |
@@ -321,6 +355,7 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 | 422 | `DESTINATION_ACCOUNT_NOT_FOUND` / `DESTINATION_ACCOUNT_UNAVAILABLE` | Recipient account doesn't exist, or can't receive money |
 | 422 | `CURRENCY_MISMATCH` | Accounts use different currencies |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | Same `Idempotency-Key` sent with a different request |
+| 422 | `CANNOT_DISABLE_SELF` | An admin tried to disable their own account |
 | 500 | `INTERNAL_ERROR` | Unexpected error (details are logged, never returned) |
 
 ## Security decisions
@@ -338,6 +373,9 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - **The database is the last line of defence**: `balance >= 0` CHECK, a deferred trigger that rejects any transaction whose debits ≠ credits, and triggers that make `transactions` and `ledger_entries` append-only.
 - **Idempotency**: a unique index on `(initiated_by, idempotency_key)` plus a PostgreSQL advisory lock per key; concurrent duplicates queue up and replay the first result. A SHA-256 fingerprint of the request detects a key reused for a different request.
 - **Transaction privacy**: a transfer's recipient sees their own `balanceAfter`, never the sender's; outsiders get `404`. Frozen and closed recipient accounts share one error code so their state isn't revealed.
+- **Audit log**: a successful action and its audit row commit in the same transaction, so nothing moves money without a record. A rejected action rolls back, so its FAILURE row is written afterwards in its own transaction. Failed logins are kept with `@Transactional(noRollbackFor = …)`. The table is append-only, and the client IP is the socket address (spoofable `X-Forwarded-For` is ignored).
+- **Freezing** locks the account row, so it waits for any transfer already in progress; every later transfer sees `FROZEN`. A disabled user's existing token can still read data until it expires, but can no longer move money or open accounts (those re-check the status in the database).
+- **Fixed sort orders** on history and admin searches: clients choose page and size, not arbitrary sort fields.
 - **Least privilege database user**: the app connects as `minibank_app`, not as a superuser.
 - **Schema** changes only through Flyway; Hibernate runs in `validate` mode.
 
@@ -346,5 +384,5 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - [x] **Part 1**: Setup, Flyway, users, registration, login, JWT, roles, Swagger
 - [x] **Part 2**: Savings/current accounts, ownership checks
 - [x] **Part 3**: Deposit, withdraw, transfer (ACID, pessimistic locking, double-entry ledger, daily limits, idempotency)
-- [ ] **Part 4**: Transaction history, mini statement, admin tools, account freezing, audit log
+- [x] **Part 4**: Transaction history, mini statement, admin tools, account freezing, audit log
 - [ ] **Part 5**: Full error catalogue, integration and concurrency tests, Docker Compose, GitHub Actions

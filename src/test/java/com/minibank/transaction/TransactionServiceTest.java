@@ -57,6 +57,7 @@ class TransactionServiceTest {
     @Mock BankTransactionRepository transactionRepository;
     @Mock AccountRepository accountRepository;
     @Mock UserRepository userRepository;
+    @Mock com.minibank.audit.AuditService auditService;
 
     private TransactionService service;
     private User ayesha;
@@ -66,7 +67,7 @@ class TransactionServiceTest {
     @BeforeEach
     void setUp() {
         service = new TransactionService(transactionRepository, accountRepository, userRepository,
-                new TransactionProperties(ZoneId.of("Asia/Dhaka")), Clock.fixed(NOW, ZoneOffset.UTC));
+                new TransactionProperties(ZoneId.of("Asia/Dhaka")), Clock.fixed(NOW, ZoneOffset.UTC), auditService);
 
         ayesha = user(7L);
         User rahim = user(8L);
