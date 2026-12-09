@@ -31,6 +31,22 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
     boolean existsByAccountNumber(String accountNumber);
 
+    /** Just the internal id, without loading or locking the row. */
+    @Query("select a.id from Account a where a.accountNumber = :accountNumber")
+    Optional<Long> findIdByAccountNumber(@Param("accountNumber") String accountNumber);
+
+    @Query("select a.id from Account a where a.accountNumber = :accountNumber and a.owner.id = :ownerId")
+    Optional<Long> findIdByAccountNumberAndOwnerId(@Param("accountNumber") String accountNumber,
+                                                   @Param("ownerId") Long ownerId);
+
+    /**
+     * Loads and locks one account ({@code SELECT ... FOR UPDATE}). Money movements lock
+     * every account they touch, always in ascending id order (see TransactionService).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Account a where a.id = :id")
+    Optional<Account> findByIdForUpdate(@Param("id") Long id);
+
     /**
      * Same as findByAccountNumberAndOwnerId, but with {@code SELECT ... FOR UPDATE}: other
      * transactions that want to change this row wait until we commit. Used when closing,

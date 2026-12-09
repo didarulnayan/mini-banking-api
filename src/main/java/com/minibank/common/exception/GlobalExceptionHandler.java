@@ -16,8 +16,11 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
@@ -40,7 +43,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ProblemDetail> handleBusiness(BusinessException ex) {
         ProblemDetail problem = problem(ex.getStatus(), ex.getCode(), ex.getMessage());
+        ex.getDetails().forEach(problem::setProperty);
         return ResponseEntity.status(ex.getStatus()).body(problem);
+    }
+
+    /** A required header is missing, e.g. Idempotency-Key on a money movement. */
+    @Override
+    protected ResponseEntity<Object> handleServletRequestBindingException(
+            ServletRequestBindingException ex, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+        if (ex instanceof MissingRequestHeaderException missing) {
+            return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, "MISSING_HEADER",
+                    "Required header '" + missing.getHeaderName() + "' is missing"));
+        }
+        return super.handleServletRequestBindingException(ex, headers, status, request);
     }
 
     /** A request body failed its @Valid checks. Lists every bad field. */
@@ -64,6 +80,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         Map<String, String> paramErrors = new LinkedHashMap<>();
         for (ParameterValidationResult result : ex.getParameterValidationResults()) {
+            // A @Valid @RequestBody reports per-field errors ("amount"), other parameters
+            // (path variables, headers) report under the parameter's own name.
+            if (result instanceof ParameterErrors bodyErrors) {
+                bodyErrors.getFieldErrors().forEach(fe -> paramErrors.putIfAbsent(fe.getField(), fe.getDefaultMessage()));
+                continue;
+            }
             String name = result.getMethodParameter().getParameterName();
             for (MessageSourceResolvable error : result.getResolvableErrors()) {
                 paramErrors.putIfAbsent(name, error.getDefaultMessage());
