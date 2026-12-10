@@ -1,0 +1,30 @@
+.grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 620px);
+  gap: var(--space-6) var(--space-10);
+  align-items: start;
+}
+.sectionTitle {
+  font-size: var(--text-md);
+}
+.sectionText {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.kv {
+  padding: var(--space-1) var(--space-5);
+}
+.actions {
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 860px) {
+  .grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+  .grid > section:not(:first-child) {
+    margin-top: var(--space-5);
+  }
+}

@@ -1,0 +1,180 @@
+.page {
+  display: grid;
+  gap: var(--space-6);
+}
+
+/* The hero sits on the page background, not in a card: it is the one thing to read first. */
+.hero {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-8);
+  align-items: end;
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border);
+}
+.greeting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+  font-size: var(--text-md);
+  font-weight: 550;
+}
+.date {
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--text-subtle);
+}
+.total {
+  margin-top: 2px;
+  font-size: var(--text-display);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+.fraction {
+  font-size: 0.55em;
+  font-weight: 500;
+  color: var(--text-subtle);
+  letter-spacing: -0.01em;
+}
+.totalNote {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+
+.flow {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: var(--space-2) var(--space-8);
+  margin: 0;
+  padding-left: var(--space-8);
+  border-left: 1px solid var(--border);
+}
+.flow dt {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.flow dd {
+  margin: 2px 0 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.flowNote {
+  grid-column: 1 / -1;
+  max-width: 300px;
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+
+.chartPanel {
+  padding: var(--space-5) var(--space-5) var(--space-4);
+}
+.chartHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.activity {
+  padding-bottom: var(--space-2);
+}
+
+/* Accounts: a plain list on the page background, so it reads differently from the activity panel */
+.accountsHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-4) 0 var(--space-3);
+  border-bottom: 1px solid var(--border-strong);
+}
+.accountList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.accountRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-1);
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+.accountRow:hover .accountName {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.accountName {
+  display: block;
+  font-weight: 550;
+}
+.accountNumber {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+.accountRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.accountBalance {
+  font-weight: 550;
+}
+
+@media (max-width: 1100px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 860px) {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+  .flow {
+    padding: var(--space-4) 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+}
+@media (max-width: 640px) {
+  .total {
+    font-size: 2.125rem;
+  }
+  .greeting {
+    margin-bottom: var(--space-4);
+  }
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .actions :global(.btn) {
+    height: 44px;
+    padding: 0 var(--space-2);
+  }
+  .flow {
+    gap: var(--space-2) var(--space-6);
+  }
+}

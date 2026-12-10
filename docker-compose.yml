@@ -1,8 +1,8 @@
-# Local stack: PostgreSQL + the API.
+# Local stack: PostgreSQL + the API + the web app.
 #
 #   1. Copy .env.example to .env and fill in DB_PASSWORD, JWT_SECRET (and optionally ADMIN_*)
 #   2. docker compose up --build
-#   3. Open http://localhost:8080/swagger-ui.html
+#   3. Open http://localhost:3000 (web app) or http://localhost:8080/swagger-ui.html (API docs)
 #
 # Docker Compose reads .env automatically for the ${...} values below.
 # Note: inside this container POSTGRES_USER is the database owner. That's fine for
@@ -40,6 +40,14 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    depends_on:
+      - app
+    ports:
+      - "3000:80"
     restart: unless-stopped
 
 volumes:
