@@ -1,0 +1,13 @@
+# Keep the build context small and never send secrets into an image
+.env
+.env.*
+!.env.example
+target/
+.git/
+.github/
+.idea/
+.vscode/
+*.iml
+docs/
+scripts/
+*.md

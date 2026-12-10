@@ -29,6 +29,7 @@ public class SecurityConfig {
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html",
+            "/actuator/health",       // liveness for Docker/CI; reveals only UP or DOWN
             "/error"
     };
 
