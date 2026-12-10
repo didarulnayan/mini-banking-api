@@ -36,7 +36,9 @@ function Call([string]$Method, [string]$Path, [string]$Token, $Body, [string]$Ke
         # PowerShell 7 (Linux CI): read error responses without exceptions
         $r = Invoke-WebRequest -Method $Method -Uri "$BaseUrl$Path" -Headers $headers `
             -ContentType 'application/json' -Body $json -SkipHttpErrorCheck
-        $content = if ($r.Content) { $r.Content | ConvertFrom-Json } else { $null }
+        # Error bodies are application/problem+json, which PowerShell 7 returns as raw bytes
+        $text = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }
+        $content = if ($text) { $text | ConvertFrom-Json } else { $null }
         return [pscustomobject]@{ Status = [int]$r.StatusCode; Json = $content }
     }
     try {
