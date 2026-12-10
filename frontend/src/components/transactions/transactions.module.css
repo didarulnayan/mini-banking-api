@@ -1,0 +1,102 @@
+.glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+.glyph svg {
+  width: 15px;
+  height: 15px;
+}
+.glyphIn {
+  background: var(--accent-soft);
+  color: var(--positive);
+}
+
+.statement td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.date > span {
+  display: block;
+}
+.descriptionInner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.descriptionInner > div {
+  min-width: 0;
+}
+.descriptionInner :global(.cell-secondary) {
+  display: block;
+}
+.rowLink {
+  display: block;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+  border-radius: 2px;
+}
+.amount {
+  font-weight: 550;
+}
+
+/* Phones: drop the header and balance column; date moves under the description. */
+@media (max-width: 640px) {
+  .statement thead {
+    display: none;
+  }
+  .statement tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      'desc amount'
+      'desc date';
+    align-items: center;
+    gap: 2px var(--space-3);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .statement tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .statement tbody td {
+    padding: 0;
+    border: 0;
+  }
+  .description {
+    grid-area: desc;
+    min-width: 0;
+  }
+  .amount {
+    grid-area: amount;
+  }
+  .date {
+    grid-area: date;
+    text-align: right;
+  }
+  .date :global(.cell-secondary) {
+    display: none !important;
+  }
+  .date :global(.cell-primary) {
+    font-size: var(--text-xs);
+    font-weight: 400;
+    color: var(--text-subtle);
+  }
+  .balance {
+    display: none;
+  }
+  .rowLink {
+    max-width: 52vw;
+  }
+}

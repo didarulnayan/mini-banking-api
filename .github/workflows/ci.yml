@@ -41,9 +41,29 @@ jobs:
             target/site/jacoco
           retention-days: 14
 
+  frontend:
+    name: Web app type check, tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx vite build
+
   docker:
     name: Docker image + Compose end-to-end
-    needs: build
+    needs: [build, frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -74,6 +94,13 @@ jobs:
 
       - name: Concurrency check
         run: pwsh ./scripts/concurrency-check.ps1
+
+      - name: Web app is served and proxies the API
+        run: |
+          curl -fsS http://localhost:3000/ | grep -q '<div id="root">'
+          curl -fsS http://localhost:3000/accounts | grep -q '<div id="root">'
+          status=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/v1/accounts)
+          test "$status" = "401"
 
       - name: Container logs
         if: failure()
