@@ -19,7 +19,7 @@ $failures = 0
 function Read-EnvValue([string]$Name) {
     $fromEnv = [Environment]::GetEnvironmentVariable($Name)
     if ($fromEnv) { return $fromEnv }
-    $envFile = Join-Path $PSScriptRoot "..\.env"
+    $envFile = Join-Path (Split-Path $PSScriptRoot -Parent) ".env"
     if (Test-Path $envFile) {
         $line = Get-Content $envFile | Where-Object { $_ -like "$Name=*" } | Select-Object -First 1
         if ($line) { return $line.Substring($Name.Length + 1) }
@@ -32,6 +32,15 @@ function Call([string]$Method, [string]$Path, [string]$Token, $Body, [string]$Ke
     if ($Token) { $headers.Authorization = "Bearer $Token" }
     if ($Key) { $headers['Idempotency-Key'] = $Key }
     $json = if ($null -eq $Body) { $null } elseif ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Compress }
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        # PowerShell 7 (Linux CI): read error responses without exceptions
+        $r = Invoke-WebRequest -Method $Method -Uri "$BaseUrl$Path" -Headers $headers `
+            -ContentType 'application/json' -Body $json -SkipHttpErrorCheck
+        # Error bodies are application/problem+json, which PowerShell 7 returns as raw bytes
+        $text = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }
+        $content = if ($text) { $text | ConvertFrom-Json } else { $null }
+        return [pscustomobject]@{ Status = [int]$r.StatusCode; Json = $content }
+    }
     try {
         $r = Invoke-WebRequest -UseBasicParsing -Method $Method -Uri "$BaseUrl$Path" -Headers $headers `
             -ContentType 'application/json' -Body $json
