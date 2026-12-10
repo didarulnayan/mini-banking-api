@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/didarulnayan/mini-banking-api/actions/workflows/ci.yml/badge.svg)](https://github.com/didarulnayan/mini-banking-api/actions/workflows/ci.yml)
 
-A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests, daily transfer limits, statements, admin tools and a tamper-proof audit log.
+A banking backend built with **Java 25** and **Spring Boot 4**: JWT authentication, customer and admin roles, savings/current accounts, ACID money transfers with pessimistic locking, a double-entry ledger, idempotent requests, daily transfer limits, statements, admin tools and a tamper-proof audit log, plus a **React web app** for customers and administrators ([frontend/](frontend/README.md)).
 
 > **Status:** all 5 parts done: identity and security, accounts, money movement, history/admin/audit, and quality (integration and concurrency tests, Docker, CI). See the [roadmap](#roadmap).
 
@@ -40,7 +40,8 @@ A banking backend built with **Java 25** and **Spring Boot 4**: JWT authenticati
 | API docs | springdoc-openapi (Swagger UI) |
 | Tests | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (embedded PostgreSQL fallback), JaCoCo |
 | Build | Maven (wrapper included) |
-| Delivery | Docker (multi-stage, non-root), Docker Compose, GitHub Actions |
+| Web app | React 19, TypeScript, Vite, React Router, TanStack Query, Vitest |
+| Delivery | Docker (multi-stage, non-root), Docker Compose, nginx, GitHub Actions |
 
 ## Architecture
 
@@ -219,7 +220,7 @@ Two ways to run it: **Docker Compose** (nothing to install except Docker) or **l
 Copy-Item .env.example .env      # then fill in DB_PASSWORD and JWT_SECRET (see step 1 below)
 docker compose up --build
 ```
-The API runs at **http://localhost:8080/swagger-ui.html**; PostgreSQL is published on `localhost:5433` (not 5432, so it doesn't clash with a local install). `docker compose down -v` removes everything, including the data volume.
+The web app runs at **http://localhost:3000** and the API docs at **http://localhost:8080/swagger-ui.html**; PostgreSQL is published on `localhost:5433` (not 5432, so it doesn't clash with a local install). `docker compose down -v` removes everything, including the data volume.
 
 ### Option B: Local (Windows)
 
@@ -250,6 +251,15 @@ It asks for your PostgreSQL superuser (`postgres`) password once, then creates a
 ```
 Flyway creates the tables on first start. Open **http://localhost:8080/swagger-ui.html**.
 
+#### 4. Run the web app (optional)
+Needs Node.js 22 or newer. In a second terminal:
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open **http://localhost:5173**. Vite forwards `/api` calls to the API on 8080. To get two demo customers with accounts and transactions, run `powershell -ExecutionPolicy Bypass -File .\scripts\seed-demo.ps1` (the demo sign-ins are listed at the top of that script). See [frontend/README.md](frontend/README.md) for the design and architecture.
+
 ## Tests
 
 ```powershell
@@ -270,7 +280,8 @@ Integration tests start PostgreSQL in Docker with **Testcontainers** when Docker
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 
 1. **Build and test**: `mvnw verify` on JDK 25 (unit + integration tests with Testcontainers, coverage gate); test and coverage reports are uploaded as artifacts.
-2. **Docker end to end**: builds the image, starts `docker compose` with throwaway secrets generated for the run, then runs `smoke-test.ps1` and `concurrency-check.ps1` against the containers.
+2. **Web app**: type check, unit and component tests (Vitest) and a production build.
+3. **Docker end to end**: builds the images, starts `docker compose` with throwaway secrets generated for the run, runs `smoke-test.ps1` and `concurrency-check.ps1` against the containers, and checks that nginx serves the web app and proxies the API.
 
 ## Environment variables
 
@@ -426,3 +437,4 @@ Design explanations, exercises and interview questions for each part: [docs/lear
 - [x] **Part 3**: Deposit, withdraw, transfer (ACID, pessimistic locking, double-entry ledger, daily limits, idempotency)
 - [x] **Part 4**: Transaction history, mini statement, admin tools, account freezing, audit log
 - [x] **Part 5**: Full error catalogue, integration and concurrency tests, Docker Compose, GitHub Actions
+- [x] **Web app**: React frontend for customers and admins on top of the API
