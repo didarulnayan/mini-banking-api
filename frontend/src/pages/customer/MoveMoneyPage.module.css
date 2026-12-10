@@ -1,0 +1,114 @@
+.kindNav {
+  margin-bottom: var(--space-6);
+}
+.kindNav a {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 var(--space-4);
+  border-radius: 4px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.kindNav a.kindActive {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 520px) minmax(0, 280px);
+  gap: var(--space-10);
+  align-items: start;
+}
+.card {
+  padding: var(--space-6);
+}
+.aside {
+  padding-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.aside ul {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-3);
+}
+.aside li {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-strong);
+}
+.reviewAmount {
+  margin-bottom: var(--space-3);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.receipt {
+  text-align: center;
+}
+.receipt :global(.kv) {
+  text-align: left;
+  margin-top: var(--space-5);
+}
+.receiptIcon {
+  width: 36px;
+  height: 36px;
+  color: var(--positive);
+}
+.receiptTitle {
+  margin-top: var(--space-2);
+  font-size: var(--text-md);
+  outline: none;
+}
+.receiptAmount {
+  margin: var(--space-1) 0 var(--space-5);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.reference {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-right: -6px !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+.receiptActions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+
+@media (max-width: 1000px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+  .card {
+    max-width: 560px;
+  }
+}
+@media (max-width: 640px) {
+  .card {
+    padding: var(--space-5) var(--space-4);
+  }
+  .kindNav {
+    display: flex;
+  }
+  .kindNav a {
+    flex: 1;
+    justify-content: center;
+  }
+  .receiptActions {
+    flex-direction: column-reverse;
+  }
+}
