@@ -294,11 +294,11 @@ Integration tests start PostgreSQL in Docker with **Testcontainers** when Docker
 | `JWT_EXPIRATION` | no (defaults to `30m`) | Token lifetime |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Creates the first admin on startup |
 | `PORT` | no (defaults to `8080`) | HTTP port; hosting platforms set this |
-| `FORWARD_HEADERS_STRATEGY` | no (defaults to `none`) | Set to `framework` behind a proxy that overwrites `X-Forwarded-For`, so the audit log and rate limiter see real client IPs |
+| `FORWARD_HEADERS_STRATEGY` | no (defaults to `none`) | Set to `framework` behind a hosting proxy, so the audit log and rate limiter see client IPs instead of the proxy's (trade-off in docs/deployment.md) |
 | `SWAGGER_ENABLED` | no (defaults to `true`) | `false` hides Swagger UI and the OpenAPI document |
 | `LOGIN_MAX_FAILURES_PER_EMAIL`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_RATE_LIMIT_WINDOW` | no (defaults `5`, `20`, `15m`) | Failed sign-ins allowed before sign-in is paused with `429` |
 
-**Deploying:** see [docs/deployment.md](docs/deployment.md) (web app on Vercel, API on a Docker host, managed PostgreSQL).
+**Deploying:** see [docs/deployment.md](docs/deployment.md): web app on Vercel, API on Render ([`render.yaml`](render.yaml)), PostgreSQL on Neon.
 
 ## API (v1)
 
@@ -428,7 +428,7 @@ Every error (including 401 and 403 from the security layer) uses the same JSON s
 - **The database is the last line of defence**: `balance >= 0` CHECK, a deferred trigger that rejects any transaction whose debits ≠ credits, and triggers that make `transactions` and `ledger_entries` append-only.
 - **Idempotency**: a unique index on `(initiated_by, idempotency_key)` plus a PostgreSQL advisory lock per key; concurrent duplicates queue up and replay the first result. A SHA-256 fingerprint of the request detects a key reused for a different request.
 - **Transaction privacy**: a transfer's recipient sees their own `balanceAfter`, never the sender's; outsiders get `404`. Frozen and closed recipient accounts share one error code so their state isn't revealed.
-- **Audit log**: a successful action and its audit row commit in the same transaction, so nothing moves money without a record. A rejected action rolls back, so its FAILURE row is written afterwards in its own transaction. Failed logins are kept with `@Transactional(noRollbackFor = …)`. The table is append-only, and the client IP is the socket address: spoofable `X-Forwarded-For` is ignored unless `FORWARD_HEADERS_STRATEGY=framework` is set behind a proxy that overwrites it.
+- **Audit log**: a successful action and its audit row commit in the same transaction, so nothing moves money without a record. A rejected action rolls back, so its FAILURE row is written afterwards in its own transaction. Failed logins are kept with `@Transactional(noRollbackFor = …)`. The table is append-only, and the client IP is the socket address: spoofable `X-Forwarded-For` is ignored unless `FORWARD_HEADERS_STRATEGY=framework` is set behind a proxy (see the trade-off in [docs/deployment.md](docs/deployment.md)).
 - **Freezing** locks the account row, so it waits for any transfer already in progress; every later transfer sees `FROZEN`. A disabled user's existing token can still read data until it expires, but can no longer move money or open accounts (those re-check the status in the database).
 - **Fixed sort orders** on history and admin searches: clients choose page and size, not arbitrary sort fields.
 - **Least privilege database user**: the app connects as `minibank_app`, not as a superuser.
