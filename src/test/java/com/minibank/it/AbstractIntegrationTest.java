@@ -45,6 +45,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("app.jwt.secret", () -> TEST_JWT_SECRET);
         registry.add("app.admin.email", () -> ADMIN_EMAIL);
         registry.add("app.admin.password", () -> ADMIN_PASSWORD);
+        // Every test request comes from 127.0.0.1; a high per-IP limit keeps tests independent.
+        registry.add("app.login-rate-limit.max-failures-per-ip", () -> 1000);
     }
 
     @Autowired protected AuthService authService;
