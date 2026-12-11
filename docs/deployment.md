@@ -1,89 +1,89 @@
 # Deploying Mini Bank
 
-Three parts, each on the kind of host it needs:
-
-| Part | Host | Why |
-|---|---|---|
-| Web app (`frontend/`) | **Vercel** | Static files plus a proxy for `/api`; Vercel's speciality |
-| API (Spring Boot) | A host that runs the repo's `Dockerfile`, e.g. Render, Railway, Fly.io or Koyeb | Vercel runs static files and short functions, not a Java server that stays running |
-| Database | Managed PostgreSQL, e.g. Neon, Supabase or Render Postgres | The project is built and tested on PostgreSQL 18; pick 18 if the host offers it |
+Free setup used here: **Neon** (PostgreSQL), **Render** (API, from the repo's `Dockerfile`) and **Vercel** (web app).
 
 ```
-Browser ──► Vercel (https://your-app.vercel.app)
-              ├─ /           → React app (static files)
-              └─ /api/*      → rewrite ──► API host (https://your-api.example.com) ──► PostgreSQL
+Browser ──► Vercel  https://<project>.vercel.app
+              ├─ /        → React app (static files)
+              └─ /api/*   → rewrite ──► Render  https://<service>.onrender.com ──► Neon PostgreSQL
 ```
 
-The browser only ever talks to the Vercel address. Vercel forwards `/api/*` to the API server-side, so the API needs **no CORS settings**, and the strict Content Security Policy (`connect-src 'self'`) still works.
+The browser only talks to the Vercel address. Vercel forwards `/api/*` to Render, so the API needs no CORS settings and the strict Content Security Policy (`connect-src 'self'`) keeps working.
 
-Free plans and their limits change often. Check each host's current terms before you sign up.
+Why these three:
+- **Vercel** serves static files and short functions, not a Java server that runs all the time, so the API goes elsewhere.
+- **Render's free PostgreSQL is deleted** after 30 days plus a 14-day grace period. **Neon's** free database doesn't expire, so the data lives there.
 
-## 1. Create the database
+The free plans as of December 2026 (check the current terms before you sign up):
 
-1. Create a PostgreSQL database on your chosen host.
-2. Note its host, port, database name, user and password. Use the **direct** connection address, not a "pooled" (PgBouncer) one: Flyway migrations and the idempotency advisory locks need a normal session.
-3. You don't run any SQL yourself. The API's Flyway migrations create all tables, constraints and triggers the first time it starts.
-
-> **Least privilege (optional, recommended):** locally the app connects as `minibank_app`, not as an owner/superuser. Most managed hosts give you one owner user; that works, but if the host lets you create extra roles, create a dedicated one for the app.
-
-## 2. Deploy the API
-
-Create a new web service from the GitHub repo. The host builds the root `Dockerfile` automatically. Set these environment variables in the host's dashboard. **Never commit them, and never reuse the values from your local `.env`.**
-
-| Variable | Value |
+| | Limits that matter |
 |---|---|
-| `DB_URL` | `jdbc:postgresql://<host>:<port>/<database>?sslmode=require` |
-| `DB_USERNAME`, `DB_PASSWORD` | From step 1 |
-| `JWT_SECRET` | A **new** random key: `openssl rand -base64 48`, or in PowerShell `[Convert]::ToBase64String((1..48 \| % { Get-Random -Max 256 }))` |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Your admin sign-in; a **new**, strong password |
-| `FORWARD_HEADERS_STRATEGY` | `framework`, so the audit log and login rate limiter see real visitor IPs instead of the proxy's |
-| `SWAGGER_ENABLED` | `true` to show the API docs at `/swagger-ui.html` (useful for a portfolio), `false` to hide them |
-| `PORT` | Usually set by the host itself; leave it alone unless the host asks |
+| Neon free | 1 GB storage, 100 compute-hours a month; sleeps after 5 minutes idle and wakes in under a second |
+| Render free | 512 MB RAM, 0.1 CPU, 750 hours a month; **sleeps after 15 minutes idle and takes about a minute to wake** |
+| Vercel Hobby | Personal, non-commercial projects |
 
-Health check path: `/actuator/health` (returns `{"status":"UP"}`).
+## 1. Neon: create the database
 
-When it is running, check it:
+1. Sign up at neon.com and create a project. Pick region **AWS Asia Pacific (Singapore)**, next to the Render region, and PostgreSQL **18** (the project is tested on 18).
+2. Open **Connect**. Turn **Connection pooling off**: the host name must *not* contain `-pooler`. Flyway migrations should use a direct connection.
+3. Note four values from that connection string, which looks like `postgresql://USER:PASSWORD@HOST/DATABASE?sslmode=require`:
+   - **DB_URL** = `jdbc:postgresql://HOST/DATABASE?sslmode=require`. The Java driver can't read a user and password inside the URL, so leave them out.
+   - **DB_USERNAME** = `USER`
+   - **DB_PASSWORD** = `PASSWORD`
 
-```powershell
-Invoke-RestMethod https://<your-api-host>/actuator/health
-```
+You don't run any SQL: the API creates every table, constraint and trigger on its first start.
 
-> **Only enable `FORWARD_HEADERS_STRATEGY=framework` behind a proxy that overwrites `X-Forwarded-For`** (all the hosts above do). Without such a proxy, anyone could send a fake header and appear to come from any IP.
+## 2. Render: deploy the API
 
-## 3. Deploy the web app on Vercel
+The repo contains [`render.yaml`](../render.yaml), a Blueprint that describes the whole service:
+- the Docker build, Singapore region, free plan and health check;
+- Java memory settings that fit in 512 MB (tested locally under a 512 MB cap: about 255 MB used);
+- a `JWT_SECRET` that **Render generates itself**, so no one ever copies it;
+- redeploys only after CI passes on `main`.
 
-1. Edit [`frontend/vercel.json`](../frontend/vercel.json): replace `https://YOUR-API-HOST.example.com` with your API's address (keep `/api/:path*` on the end). Commit and push.
-2. In Vercel: **Add New → Project**, import the GitHub repo (allow access to the private repo when asked).
-3. Set **Root Directory** to `frontend`. Vercel then reads `vercel.json` (framework Vite, `npm run build`, output `dist`).
-4. Deploy. No environment variables are needed: the app calls `/api/...` on its own address.
+1. Sign up at render.com and allow it to read the `mini-banking-api` repository (it's private).
+2. Choose **New → Blueprint** and pick the repository, branch `main`.
+3. Render asks for the values the file leaves blank:
 
-Then open the Vercel address and check:
+   | Variable | Value |
+   |---|---|
+   | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | From step 1 |
+   | `ADMIN_EMAIL` | The admin's sign-in email |
+   | `ADMIN_PASSWORD` | A **new**, strong password (not the one in your local `.env`) |
 
-- The sign-in page loads, and refreshing on `/accounts` doesn't give a 404.
-- Registering and signing in work (this proves the `/api` rewrite reaches the API).
-- In the browser's developer tools, the response headers include `Content-Security-Policy`.
+4. Apply. The first build takes several minutes. Then open `https://<service>.onrender.com/actuator/health`; it should show `{"status":"UP"}`.
+5. Note the service address. If `minibank-api` was taken, Render adds a suffix.
+
+## 3. Vercel: deploy the web app
+
+1. In [`frontend/vercel.json`](../frontend/vercel.json), replace `https://YOUR-API-HOST.example.com` with the Render address from step 2 (keep `/api/:path*` on the end). Commit and push to `main`.
+2. Sign up at vercel.com with GitHub, choose **Add New → Project**, and import `mini-banking-api` (allow access to the private repo).
+3. Set **Root Directory** to `frontend`. Vercel reads `vercel.json` for the rest, and no environment variables are needed. Deploy.
+4. Check the result:
+   - The sign-in page loads, and refreshing on `/accounts` doesn't give a 404.
+   - Registering and signing in work (this proves `/api` reaches Render).
+   - The response headers include `Content-Security-Policy`.
 
 ## 4. Optional: demo data
 
-The seed script creates demo customers through the API, so it works against any deployment:
-
 ```powershell
-.\scripts\seed-demo.ps1 -BaseUrl https://your-app.vercel.app/api/v1
+.\scripts\seed-demo.ps1 -BaseUrl https://<project>.vercel.app/api/v1
 ```
 
-Its password is written in the script. That's fine for demo accounts, but remember it is public if you ever make the repo public.
+The demo password is written in the script. That's fine for demo accounts, but it becomes public if the repo ever does.
 
-## What to expect
+## Known trade-offs
 
-- **Slow first request:** free API hosts often sleep after a period without traffic. Waking a Spring Boot app takes roughly 30–60 seconds, so the first sign-in of the day may be slow or time out once.
-- **Rate limits reset on restart:** failed-sign-in counters are in memory, per instance. That's enough for one instance; several instances would need a shared store such as Redis.
-- **Not a real bank:** keep the notice on the sign-in page. Don't let anyone store real personal or financial data in it.
+- **Slow first visit:** after 15 idle minutes Render stops the API. The next request waits about a minute while it starts, and the first sign-in of the day may time out once.
+- **Visitor IPs:** `render.yaml` sets `FORWARD_HEADERS_STRATEGY=framework`. Without it, every request would appear to come from the proxy's one address, so the audit log would be useless and the 20-failures-per-IP limit would pause sign-in for everyone at once. The cost: Spring trusts the left-most `X-Forwarded-For` value, so someone calling the Render address directly with a forged header could dodge the per-IP limit. The per-email limit still protects each account, which is acceptable for a demo. A production bank would accept traffic only from its own proxy.
+- **Rate-limit counters** are in memory, so they reset when Render restarts or sleeps.
+- **Not a real bank:** keep the notice on the sign-in page and never store real personal or financial data.
 
 ## Checklist
 
-- [ ] Database created; direct (not pooled) connection address noted
-- [ ] API deployed with a **new** `JWT_SECRET` and admin password, `FORWARD_HEADERS_STRATEGY=framework`
-- [ ] `/actuator/health` returns `UP`
-- [ ] `frontend/vercel.json` points at the API address, committed
-- [ ] Vercel project root directory is `frontend`
-- [ ] Sign-in works on the Vercel address; deep links survive a refresh
+- [ ] Neon project in Singapore, PostgreSQL 18, direct (not `-pooler`) connection
+- [ ] Render Blueprint applied with the Neon values and a new admin password
+- [ ] `https://<service>.onrender.com/actuator/health` shows `UP`
+- [ ] `frontend/vercel.json` points at the Render address and is pushed to `main`
+- [ ] Vercel project with Root Directory `frontend`, deployed
+- [ ] Sign-in works on the Vercel address, and deep links survive a refresh
