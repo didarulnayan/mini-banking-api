@@ -28,6 +28,11 @@ export function errorMessage(error: unknown): string {
     if (error.code === 'DAILY_LIMIT_EXCEEDED' && typeof error.details.remainingToday === 'number') {
       return `This would go over the daily transfer limit. You can still send ${formatMoney(error.details.remainingToday)} today.`;
     }
+    if (error.code === 'TOO_MANY_LOGIN_ATTEMPTS') {
+      const seconds = typeof error.details.retryAfterSeconds === 'number' ? error.details.retryAfterSeconds : 900;
+      const minutes = Math.max(1, Math.ceil(seconds / 60));
+      return `Too many unsuccessful sign-in attempts. For your security, please wait ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} and try again.`;
+    }
     return MESSAGES[error.code] ?? error.message;
   }
   return 'Something went wrong. Please try again.';

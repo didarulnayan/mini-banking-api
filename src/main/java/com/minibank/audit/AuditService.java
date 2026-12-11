@@ -1,14 +1,13 @@
 package com.minibank.audit;
 
+import com.minibank.common.ClientIp;
+
 import java.time.Clock;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.web.context.request.RequestAttributes;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import com.minibank.common.exception.BusinessException;
 
@@ -85,7 +84,7 @@ public class AuditService {
             details.put("errorCode", errorCode);
         }
         return new AuditLog(clock.instant(), event.actorUserId(), event.actorRole(), event.action(), outcome,
-                event.targetType(), event.targetId(), currentClientIp(), toJson(details));
+                event.targetType(), event.targetId(), ClientIp.current(), toJson(details));
     }
 
     private static String toJson(java.util.Map<String, Object> details) {
@@ -96,16 +95,4 @@ public class AuditService {
         return json.length() <= MAX_DETAILS_LENGTH ? json : "{\"truncated\":true}";
     }
 
-    /**
-     * The address of the direct client. X-Forwarded-For is deliberately NOT trusted here:
-     * anyone can send that header. Behind a real proxy, configure
-     * {@code server.forward-headers-strategy} so Spring replaces the remote address safely.
-     */
-    private static String currentClientIp() {
-        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
-        if (attributes instanceof ServletRequestAttributes servlet) {
-            return servlet.getRequest().getRemoteAddr();
-        }
-        return null;
-    }
 }

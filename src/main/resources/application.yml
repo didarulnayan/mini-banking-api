@@ -1,5 +1,13 @@
 # Main configuration. Secrets are NEVER written here: they come from environment
 # variables, or from a local .env file (git-ignored) imported on the next line.
+server:
+  # Hosting platforms (Render, Railway, Fly.io...) tell the app which port to use via PORT.
+  port: ${PORT:8080}
+  # "none" locally: X-Forwarded-For is ignored, because anyone can send it. When deployed behind
+  # a proxy that overwrites that header (Vercel, the hosting platform), set
+  # FORWARD_HEADERS_STRATEGY=framework so the audit log and rate limiter see the real client IP.
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
+
 spring:
   application:
     name: mini-banking-api
@@ -42,6 +50,10 @@ app:
       current: 200000.00
   transactions:
     business-time-zone: Asia/Dhaka    # "today" for daily limits starts at local midnight
+  login-rate-limit:                   # slows down password guessing; only FAILED sign-ins count
+    max-failures-per-email: ${LOGIN_MAX_FAILURES_PER_EMAIL:5}
+    max-failures-per-ip: ${LOGIN_MAX_FAILURES_PER_IP:20}
+    window: ${LOGIN_RATE_LIMIT_WINDOW:15m}
   admin:
     # The first admin is created at startup only if both values are present.
     email: ${ADMIN_EMAIL:}
@@ -59,7 +71,10 @@ management:
       show-details: never
 
 springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}  # set SWAGGER_ENABLED=false to hide the API docs in production
   swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
     path: /swagger-ui.html
     operations-sorter: method
     tags-sorter: alpha
