@@ -1,0 +1,46 @@
+# Render Blueprint: deploys the API from the root Dockerfile.
+# In Render: New > Blueprint > pick this repo. Render asks for every "sync: false" value once.
+# Spec: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: minibank-api
+    runtime: docker
+    plan: free                      # 0.1 CPU, 512 MB; sleeps after 15 min without traffic
+    region: singapore               # closest Render region to Dhaka; can't be changed later
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health
+    autoDeployTrigger: checksPass   # redeploy only after CI passes on main
+    buildFilter:
+      ignoredPaths:                 # web app and docs changes don't rebuild the API
+        - frontend/**
+        - docs/**
+        - "**/*.md"
+    envVars:
+      # Database (Neon). Use the DIRECT connection, not the "-pooler" host:
+      #   jdbc:postgresql://<host>/<database>?sslmode=require
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # Render generates a random base64 256-bit key: nobody ever sees or copies it.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Render's proxy sets X-Forwarded-For; read it so audit logs and the per-IP
+      # login limit see visitors' IPs instead of the proxy's single address.
+      - key: FORWARD_HEADERS_STRATEGY
+        value: framework
+      - key: SWAGGER_ENABLED
+        value: "true"
+      # Fit the JVM into 512 MB on a tenth of a CPU: smaller heap share, the simplest
+      # garbage collector, and faster startup at some cost to peak speed.
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k
+      # A few database connections are plenty here, and stay far below Neon's limits.
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "5"
