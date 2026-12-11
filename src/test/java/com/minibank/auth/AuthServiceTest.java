@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -49,6 +51,9 @@ class AuthServiceTest {
     @Mock
     private com.minibank.audit.AuditService auditService;
 
+    @Mock
+    private LoginAttemptLimiter loginAttemptLimiter;
+
     // A real encoder at the lowest cost (4) so tests stay fast.
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
 
@@ -56,7 +61,7 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordEncoder, tokenService, auditService);
+        authService = new AuthService(userRepository, passwordEncoder, tokenService, auditService, loginAttemptLimiter);
     }
 
     @Test
@@ -145,5 +150,32 @@ class AuthServiceTest {
         assertThat(event.getValue().details())
                 .containsEntry("email", "nobody@example.com")
                 .containsEntry("reason", "UNKNOWN_EMAIL");
+    }
+
+    @Test
+    void login_countsFailuresAndClearsThemOnSuccess() {
+        User user = new User("Ayesha", "ayesha@example.com", passwordEncoder.encode("Str0ngPassw0rd"), Role.CUSTOMER);
+        when(userRepository.findByEmail("ayesha@example.com")).thenReturn(Optional.of(user));
+        when(tokenService.issue(user)).thenReturn(new IssuedToken("t", Instant.parse("2030-01-01T00:30:00Z"), 1800));
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("ayesha@example.com", "WrongPassw0rd")))
+                .isInstanceOf(InvalidCredentialsException.class);
+        verify(loginAttemptLimiter).recordFailure(eq("ayesha@example.com"), isNull()); // no HTTP request in a unit test
+
+        authService.login(new LoginRequest("ayesha@example.com", "Str0ngPassw0rd"));
+        verify(loginAttemptLimiter).recordSuccess("ayesha@example.com");
+    }
+
+    @Test
+    void login_refusedByRateLimiterBeforeThePasswordIsCheckedAndIsAudited() {
+        doThrow(new TooManyLoginAttemptsException(300)).when(loginAttemptLimiter).checkAllowed(eq("ayesha@example.com"), any());
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest("Ayesha@example.com", "Str0ngPassw0rd")))
+                .isInstanceOf(TooManyLoginAttemptsException.class);
+
+        verify(userRepository, never()).findByEmail(any());
+        ArgumentCaptor<com.minibank.audit.AuditEvent> event = ArgumentCaptor.forClass(com.minibank.audit.AuditEvent.class);
+        verify(auditService).recordRejected(event.capture(), eq("TOO_MANY_LOGIN_ATTEMPTS"));
+        assertThat(event.getValue().details()).containsEntry("reason", "RATE_LIMITED");
     }
 }

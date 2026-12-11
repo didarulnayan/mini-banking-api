@@ -17,6 +17,7 @@ import com.minibank.audit.AuditTargetType;
 import com.minibank.auth.dto.AuthResponse;
 import com.minibank.auth.dto.LoginRequest;
 import com.minibank.auth.dto.RegisterRequest;
+import com.minibank.common.ClientIp;
 import com.minibank.common.exception.EmailAlreadyRegisteredException;
 import com.minibank.common.exception.InvalidCredentialsException;
 import com.minibank.security.TokenService;
@@ -42,6 +43,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
     private final AuditService auditService;
+    private final LoginAttemptLimiter loginAttemptLimiter;
 
     /**
      * A real BCrypt hash of a random value. When someone logs in with an unknown email
@@ -53,11 +55,13 @@ public class AuthService {
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        TokenService tokenService,
-                       AuditService auditService) {
+                       AuditService auditService,
+                       LoginAttemptLimiter loginAttemptLimiter) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenService = tokenService;
         this.auditService = auditService;
+        this.loginAttemptLimiter = loginAttemptLimiter;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -90,10 +94,22 @@ public class AuthService {
     /**
      * {@code noRollbackFor}: a failed login throws, but the LOGIN_FAILED audit row written
      * just before must still be committed. That row is how brute-force attempts are spotted.
+     * The same applies when the rate limiter refuses the attempt.
      */
-    @Transactional(noRollbackFor = InvalidCredentialsException.class)
+    @Transactional(noRollbackFor = {InvalidCredentialsException.class, TooManyLoginAttemptsException.class})
     public AuthResponse login(LoginRequest request) {
         String email = User.normalizeEmail(request.email());
+        String ip = ClientIp.current();
+        try {
+            // Checked before the password, so a paused attacker learns nothing from guesses.
+            loginAttemptLimiter.checkAllowed(email, ip);
+        } catch (TooManyLoginAttemptsException e) {
+            log.warn("Sign-in refused by rate limiter");
+            auditService.recordRejected(AuditEvent.of(AuditAction.LOGIN_FAILED)
+                    .detail("email", email)
+                    .detail("reason", "RATE_LIMITED"), e.getCode());
+            throw e;
+        }
         Optional<User> found = userRepository.findByEmail(email);
 
         String hashToCheck = found.map(User::getPasswordHash).orElse(dummyPasswordHash);
@@ -101,6 +117,7 @@ public class AuthService {
 
         if (found.isEmpty() || !passwordMatches || !found.get().isActive()) {
             log.warn("Failed login attempt");
+            loginAttemptLimiter.recordFailure(email, ip);
             auditService.recordRejected(AuditEvent.of(AuditAction.LOGIN_FAILED)
                     .target(AuditTargetType.USER, found.map(User::getId).orElse(null))
                     .detail("email", email)
@@ -111,6 +128,7 @@ public class AuthService {
         }
 
         User user = found.get();
+        loginAttemptLimiter.recordSuccess(email);
         IssuedToken token = tokenService.issue(user);
         auditService.record(AuditEvent.of(AuditAction.LOGIN_SUCCEEDED)
                 .actor(user).target(AuditTargetType.USER, user.getId()));
