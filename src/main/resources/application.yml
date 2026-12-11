@@ -3,9 +3,9 @@
 server:
   # Hosting platforms (Render, Railway, Fly.io...) tell the app which port to use via PORT.
   port: ${PORT:8080}
-  # "none" locally: X-Forwarded-For is ignored, because anyone can send it. When deployed behind
-  # a proxy that overwrites that header (Vercel, the hosting platform), set
-  # FORWARD_HEADERS_STRATEGY=framework so the audit log and rate limiter see the real client IP.
+  # "none" locally: X-Forwarded-For is ignored, because anyone can send it. Behind a hosting
+  # proxy, set FORWARD_HEADERS_STRATEGY=framework so the audit log and rate limiter see client
+  # IPs instead of the proxy's (trade-off explained in docs/deployment.md).
   forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
 
 spring:
