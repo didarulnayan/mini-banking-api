@@ -1,5 +1,6 @@
 package com.minibank.it;
 
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
@@ -145,5 +146,22 @@ class ApiSecurityIT extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$", not(hasKey("components"))));
         mvc.perform(get("/v3/api-docs")).andExpect(status().isOk());
         mvc.perform(get("/actuator/env")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void repeatedWrongPasswordsPauseSignInForThatEmail() throws Exception {
+        Customer victim = newCustomer(AccountType.SAVINGS, null);
+        String wrong = "{\"email\":\"" + victim.email() + "\",\"password\":\"Wrong-Passw0rd\"}";
+        for (int i = 0; i < 5; i++) { // default limit: 5 failures per email
+            mvc.perform(json(post("/api/v1/auth/login"), wrong)).andExpect(status().isUnauthorized());
+        }
+
+        // Even the right password is refused while paused, so guessing gains nothing.
+        mvc.perform(json(post("/api/v1/auth/login"),
+                        "{\"email\":\"" + victim.email() + "\",\"password\":\"" + CUSTOMER_PASSWORD + "\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("TOO_MANY_LOGIN_ATTEMPTS"))
+                .andExpect(jsonPath("$.retryAfterSeconds").value(greaterThan(0)));
     }
 }

@@ -1,5 +1,7 @@
 package com.minibank.common.exception;
 
+import com.minibank.auth.TooManyLoginAttemptsException;
+
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -44,7 +46,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<ProblemDetail> handleBusiness(BusinessException ex) {
         ProblemDetail problem = problem(ex.getStatus(), ex.getCode(), ex.getMessage());
         ex.getDetails().forEach(problem::setProperty);
-        return ResponseEntity.status(ex.getStatus()).body(problem);
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(ex.getStatus());
+        if (ex instanceof TooManyLoginAttemptsException limited) {
+            // Standard HTTP header telling clients how many seconds to wait before retrying.
+            response.header(HttpHeaders.RETRY_AFTER, String.valueOf(limited.getRetryAfterSeconds()));
+        }
+        return response.body(problem);
     }
 
     /** A required header is missing, e.g. Idempotency-Key on a money movement. */

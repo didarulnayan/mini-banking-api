@@ -91,6 +91,7 @@ src/
 - `Dockerfile` builds the static files with Node, then serves them with nginx.
 - [`nginx.conf`](nginx.conf) forwards `/api/` to the Spring Boot container, so the browser talks to one origin and the API needs no CORS settings. It also adds security headers (CSP, no framing, nosniff).
 - `docker compose up --build` in the project root runs everything; the web app is at http://localhost:3000.
+- On Vercel, [`vercel.json`](vercel.json) does nginx's job: it forwards `/api/*` to the deployed API, sends other paths to `index.html`, and sets the same security headers. See [docs/deployment.md](../docs/deployment.md).
 
 ## Known limitations (from the API, not the UI)
 
