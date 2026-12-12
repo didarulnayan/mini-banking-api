@@ -49,7 +49,7 @@ The repo contains [`render.yaml`](../render.yaml), a Blueprint that describes th
    |---|---|
    | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | From step 1 |
    | `ADMIN_EMAIL` | The admin's sign-in email |
-   | `ADMIN_PASSWORD` | A **new**, strong password (not the one in your local `.env`) |
+   | `ADMIN_PASSWORD` | A **new**, strong password of **at least 12 characters** (not the one in your local `.env`). A shorter one stops the API at startup with `ADMIN_PASSWORD must be at least 12 characters` |
 
 4. Apply. The first build takes several minutes. Then open `https://<service>.onrender.com/actuator/health`; it should show `{"status":"UP"}`.
 5. Note the service address. If `minibank-api` was taken, Render adds a suffix.
@@ -72,6 +72,16 @@ The repo contains [`render.yaml`](../render.yaml), a Blueprint that describes th
 
 The demo password is written in the script. That's fine for demo accounts, but it becomes public if the repo ever does.
 
+## If the deploy fails
+
+Open the service's **Logs** in Render and look for the first `ERROR` or `Caused by` line.
+
+| Log message | Fix |
+|---|---|
+| `ADMIN_PASSWORD must be at least 12 characters` | **Environment → Edit**, set a longer `ADMIN_PASSWORD`, then **Save, rebuild, and deploy**. Saving without redeploying changes nothing until the next deploy |
+| `password authentication failed` / `Connection refused` | Recheck `DB_URL` (no user or password inside it, no `-pooler` in the host), `DB_USERNAME` and `DB_PASSWORD` from Neon |
+| The health check times out with no error | The first start takes about a minute on the free CPU; wait for the deploy to finish before testing |
+
 ## Known trade-offs
 
 - **Slow first visit:** after 15 idle minutes Render stops the API. The next request waits about a minute while it starts, and the first sign-in of the day may time out once.
@@ -82,7 +92,7 @@ The demo password is written in the script. That's fine for demo accounts, but i
 ## Checklist
 
 - [ ] Neon project in Singapore, PostgreSQL 18, direct (not `-pooler`) connection
-- [ ] Render Blueprint applied with the Neon values and a new admin password
+- [ ] Render Blueprint applied with the Neon values and a new admin password of 12+ characters
 - [ ] `https://<service>.onrender.com/actuator/health` shows `UP`
 - [ ] `frontend/vercel.json` points at the Render address and is pushed to `main`
 - [ ] Vercel project with Root Directory `frontend`, deployed

@@ -292,7 +292,7 @@ Integration tests start PostgreSQL in Docker with **Testcontainers** when Docker
 | `DB_PASSWORD` | **yes** | Database password |
 | `JWT_SECRET` | **yes** | Base64 key, ≥ 32 bytes decoded |
 | `JWT_EXPIRATION` | no (defaults to `30m`) | Token lifetime |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Creates the first admin on startup |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | no | Creates the first admin on startup; the password must be at least 12 characters or the app refuses to start |
 | `PORT` | no (defaults to `8080`) | HTTP port; hosting platforms set this |
 | `FORWARD_HEADERS_STRATEGY` | no (defaults to `none`) | Set to `framework` behind a hosting proxy, so the audit log and rate limiter see client IPs instead of the proxy's (trade-off in docs/deployment.md) |
 | `SWAGGER_ENABLED` | no (defaults to `true`) | `false` hides Swagger UI and the OpenAPI document |
